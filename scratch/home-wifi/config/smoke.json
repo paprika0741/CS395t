@@ -1,0 +1,26 @@
+{
+  "time": {
+    "simTime": 30,
+    "warmUp": 5
+  },
+  "clients": {
+    "count": 4,
+    "activityTimeScale": 0.1
+  },
+  "churn": {
+    "meanPresentS": 10,
+    "meanAbsentS": 5
+  },
+  "interference": {
+    "neighborMeanOnS": 5,
+    "neighborMeanOffS": 5,
+    "waveform": {
+      "enabled": true,
+      "meanOnS": 5,
+      "meanOffS": 5
+    }
+  },
+  "output": {
+    "prefix": "smoke"
+  }
+}

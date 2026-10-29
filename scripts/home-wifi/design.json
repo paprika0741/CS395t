@@ -1,0 +1,45 @@
+{
+  "description": "Home Wi-Fi campaign: each profile draws one value per knob from its train list; held-out profiles change one knob to a held-out value. Every profile runs with matched RNG replicates.",
+  "designSeed": 20261029,
+  "rngStart": 1,
+  "splitFractions": {"train": 0.7, "validation": 0.1, "test": 0.2},
+  "presets": {
+    "smoke": {"profiles": 2, "replicates": 1, "simTime": 30, "heldOutPerValue": 0},
+    "pilot": {"profiles": 24, "replicates": 2, "simTime": 120, "heldOutPerValue": 1},
+    "full": {"profiles": 300, "replicates": 3, "simTime": 300, "heldOutPerValue": 4}
+  },
+  "base": {
+    "time": {"warmUp": 5, "sampleIntervalMs": 100},
+    "interference": {"neighborStas": 2, "neighborDistanceM": 15}
+  },
+  "knobs": {
+    "clients.count": {"train": [2, 3, 4, 6, 8], "heldOut": [12]},
+    "@mix": {"train": ["family", "streaming", "work-from-home"], "heldOut": ["smart-home"]},
+    "@home": {"train": ["apartment", "house"], "heldOut": ["large-house"]},
+    "clients.loadScale": {"train": [0.5, 1, 2]},
+    "clients.activityTimeScale": {"train": [0.5, 1, 2]},
+    "churn.meanPresentS": {"train": [60, 180, 600]},
+    "churn.meanAbsentS": {"train": [30, 120]},
+    "channel.wallLossDb": {"train": [3, 5, 8]},
+    "channel.shadowingSigmaDb": {"train": [0, 3, 6]},
+    "channel.blockageRatePerMin": {"train": [0, 1, 4]},
+    "interference.neighborBss": {"train": [0, 1, 2]},
+    "interference.neighborRateMbps": {"train": [2, 10, 30], "heldOut": [80]},
+    "interference.neighborWallLossDb": {"train": [8, 12, 20]},
+    "interference.waveform.enabled": {"train": [false, false, true]},
+    "wan.rateMbps": {"train": [100, 500]}
+  },
+  "groups": {
+    "@mix": {
+      "family": {"clients.deviceMix.phone": 0.35, "clients.deviceMix.laptop": 0.25, "clients.deviceMix.tv": 0.15, "clients.deviceMix.console": 0.1, "clients.deviceMix.camera": 0.15},
+      "streaming": {"clients.deviceMix.phone": 0.3, "clients.deviceMix.laptop": 0.1, "clients.deviceMix.tv": 0.4, "clients.deviceMix.console": 0.2, "clients.deviceMix.camera": 0.0},
+      "work-from-home": {"clients.deviceMix.phone": 0.3, "clients.deviceMix.laptop": 0.6, "clients.deviceMix.tv": 0.1, "clients.deviceMix.console": 0.0, "clients.deviceMix.camera": 0.0},
+      "smart-home": {"clients.deviceMix.phone": 0.25, "clients.deviceMix.laptop": 0.15, "clients.deviceMix.tv": 0.1, "clients.deviceMix.console": 0.0, "clients.deviceMix.camera": 0.5}
+    },
+    "@home": {
+      "apartment": {"home.widthM": 10, "home.depthM": 8},
+      "house": {"home.widthM": 18, "home.depthM": 12},
+      "large-house": {"home.widthM": 26, "home.depthM": 18}
+    }
+  }
+}

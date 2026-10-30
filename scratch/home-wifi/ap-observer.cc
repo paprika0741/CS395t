@@ -133,7 +133,7 @@ ApObserver::Setup(const HomeConfig& cfg, const Inputs& inputs, const std::string
                    "ul_ppdus,ul_rssi_dbm,ul_snr_db,ul_mcs,ul_phy_mbps,dl_ppdus,dl_mcs,dl_phy_mbps,"
                    "ul_mpdus,ul_retries,dl_mpdus,dl_retries,"
                    "dl_airtime_ms,ul_airtime_ms,dl_acked_bytes,ul_rx_bytes,dl_failed_mpdus,"
-                   "dl_dropped_mpdus,dl_mac_delay_ms,ap_queue_bytes,ap_queue_pkts,ap_associated\n";
+                   "dl_dropped_mpdus,dl_mac_delay_ms,ap_queue_bytes,ap_queue_pkts,ap_associated,dl_acked_mpdus\n";
     m_apCsv.open(directory + "/ap-bins.csv");
     NS_ABORT_MSG_IF(!m_apCsv, "cannot open " << directory << "/ap-bins.csv");
     m_apCsv << "time_s,present_clients,active_clients,neighbors_on,waveform_on,"
@@ -459,7 +459,7 @@ ApObserver::Sample()
                     << Ms(b.ulAirtime) << ',' << b.dlAckedBytes << ',' << b.ulRxBytes << ','
                     << b.dlFailed << ',' << b.dlDropped << ','
                     << Mean(Ms(b.macDelaySum), b.dlAckedMpdus) << ',' << queueBytes << ','
-                    << queuePackets << ',' << apAssociated << '\n';
+                    << queuePackets << ',' << apAssociated << ',' << b.dlAckedMpdus << '\n';
         m_prevOfferedDl[c] = st.offeredDl;
         m_prevOfferedUl[c] = st.offeredUl;
         m_prevRetx[c] = st.tcpRetransmissions;

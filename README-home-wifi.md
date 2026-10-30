@@ -182,3 +182,11 @@ cross-client (the same columns of all other clients) → full AP (MAC and AP-wid
 - `e2e_*_lost` is counted when a loss is detected, up to 2 s after the packet was sent.
 - Ground-truth demand (`offered_*`) counts a whole web page or video segment when it is
   requested, and backlogged transfers as the socket accepts data.
+
+## Controlled knob sweeps
+
+See [experiments/knob-sweep](experiments/knob-sweep/README.md) for one-factor,
+matched-seed sensitivity sweeps and AP-centric scoring. This replaces the former
+satellite knob-sweep entry point. `client-bins.csv` additionally includes
+`dl_acked_mpdus`, the sample count for correctly aggregating MAC delay; it is
+auxiliary trace metadata and does not change the dataset feature order.

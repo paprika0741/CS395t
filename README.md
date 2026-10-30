@@ -231,7 +231,13 @@ ns-3 experiments; the broader cross-factor configurations still need a pilot
 before collecting all 40,000 runs. Raw trace storage and runtime grow with traffic/load;
 sharding bounds processing memory, not total disk use.
 
-## Repeatable knob comparison experiment
+## Historical satellite knob comparison experiment
+
+The `experiments/knob-sweep` entry point now runs home Wi-Fi sweeps. See its
+[updated instructions](experiments/knob-sweep/README.md). The commands and results
+below document the previous satellite experiment and no longer apply to that runner.
+
+### Archived workflow
 
 [`experiments/knob-sweep/`](experiments/knob-sweep/) is a separate controlled
 experiment for inspecting every full-dataset knob. It does not launch the

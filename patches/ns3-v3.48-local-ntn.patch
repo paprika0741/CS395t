@@ -1,5 +1,5 @@
 diff --git a/src/internet/model/tcp-socket-base.cc b/src/internet/model/tcp-socket-base.cc
-index 37f7317..4213255 100644
+index 37f7317..10e21f7 100644
 --- a/src/internet/model/tcp-socket-base.cc
 +++ b/src/internet/model/tcp-socket-base.cc
 @@ -3324,6 +3324,12 @@ TcpSocketBase::SendDataPacket(SequenceNumber32 seq, uint32_t maxSize, bool withA
@@ -15,7 +15,36 @@ index 37f7317..4213255 100644
      if (m_endPoint)
      {
          header.SetSourcePort(m_endPoint->GetLocalPort());
-@@ -4597,6 +4603,8 @@ TcpSocketBase::ProcessOptionTimestamp(const Ptr<const TcpOption> option,
+@@ -4131,12 +4137,25 @@ TcpSocketBase::PersistTimeout()
+     NS_LOG_LOGIC("PersistTimeout expired at " << Simulator::Now().GetSeconds());
+     m_persistTimeout =
+         std::min(Seconds(60), Time(2 * m_persistTimeout)); // max persist timeout = 60s
+-    Ptr<Packet> p = m_txBuffer->CopyFromSequence(1, m_tcb->m_nextTxSequence)->GetPacketCopy();
+-    m_txBuffer->ResetLastSegmentSent();
++    // A persist timer may fire after a finite source exhausts its queued data.
++    // CopyFromSequence returns nullptr at the tail. Solicit a window update
++    // using an empty ACK before SND.NXT, without fabricating application bytes
++    // or moving an unrelated segment back to the unsent list.
++    auto item = m_txBuffer->CopyFromSequence(1, m_tcb->m_nextTxSequence);
++    Ptr<Packet> p = item ? item->GetPacketCopy() : Create<Packet>();
++    if (item)
++    {
++        m_txBuffer->ResetLastSegmentSent();
++    }
+     TcpHeader tcpHeader;
+-    tcpHeader.SetSequenceNumber(m_tcb->m_nextTxSequence);
++    tcpHeader.SetSequenceNumber(item ? m_tcb->m_nextTxSequence.Get()
++                                     : m_tcb->m_nextTxSequence.Get() - uint32_t{1});
+     tcpHeader.SetAckNumber(m_tcb->m_rxBuffer->NextRxSequence());
+     tcpHeader.SetWindowSize(AdvertisedWindowSize());
++    if (!item)
++    {
++        tcpHeader.SetFlags(TcpHeader::ACK);
++    }
+     if (m_endPoint != nullptr)
+     {
+         tcpHeader.SetSourcePort(m_endPoint->GetLocalPort());
+@@ -4597,6 +4616,8 @@ TcpSocketBase::ProcessOptionTimestamp(const Ptr<const TcpOption> option,
      m_tcb->m_rcvTimestampValue = ts->GetTimestamp();
      m_tcb->m_rcvTimestampEchoReply = ts->GetEcho();
  

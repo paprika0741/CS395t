@@ -124,6 +124,12 @@ def source_hashes(manifest):
     hashes = {str(p.relative_to(ROOT)): hashlib.sha256(p.read_bytes()).hexdigest() for p in files}
     hashes[str(SHARED_JSON.relative_to(ROOT))] = hashlib.sha256(SHARED_JSON.read_bytes()).hexdigest()
     hashes['binary'] = hashlib.sha256(BIN.read_bytes()).hexdigest()
+    # The scenario links ns-3 dynamically: a TCP fix can change behavior without
+    # changing the home-wifi executable. Protect runs against library changes too.
+    dependencies = sorted((ROOT/'ns-3-dev/build/lib').glob('libns3*.so'))
+    dependencies += sorted((ROOT/'patches').glob('ns3*.patch'))
+    hashes['dependencies'] = {str(p.relative_to(ROOT)): hashlib.sha256(p.read_bytes()).hexdigest()
+                              for p in dependencies}
     hashes['configs'] = {r['id']: hashlib.sha256(Path(r['config']).read_bytes()).hexdigest()
                          for r in manifest['runs']}
     return hashes

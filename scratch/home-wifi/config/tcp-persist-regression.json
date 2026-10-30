@@ -1,0 +1,84 @@
+{
+  "time": {
+    "simTime": 30.0,
+    "warmUp": 5,
+    "sampleIntervalMs": 100,
+    "channelUpdateMs": 100
+  },
+  "wifi": {
+    "standard": "80211ax",
+    "band": "5GHz",
+    "channelWidthMhz": 20,
+    "spatialStreams": 2,
+    "phyModel": "spectrum",
+    "rateManager": "ns3::MinstrelHtWifiManager",
+    "apTxPowerDbm": 10,
+    "staTxPowerDbm": 15
+  },
+  "channel": {
+    "pathLossExponent": 3.0,
+    "referenceLossDb": 46.7,
+    "wallLossDb": 5,
+    "wallSpacingM": 5,
+    "maxWalls": 3,
+    "shadowingSigmaDb": 3,
+    "shadowingTauS": 10,
+    "blockageRatePerMin": 1,
+    "blockageMeanS": 4,
+    "blockageDepthDb": 10,
+    "nakagamiM": 3
+  },
+  "home": {
+    "widthM": 18,
+    "depthM": 12,
+    "minDistanceM": 1.5
+  },
+  "clients": {
+    "count": 6,
+    "activityTimeScale": 1.0,
+    "loadScale": 1.0,
+    "deviceMix": {
+      "phone": 0.35,
+      "laptop": 0.25,
+      "tv": 0.15,
+      "console": 0.1,
+      "camera": 0.15
+    }
+  },
+  "churn": {
+    "enabled": true,
+    "meanPresentS": 180,
+    "meanAbsentS": 60,
+    "minAbsentS": 3
+  },
+  "mobility": {
+    "enabled": false,
+    "speedMps": 1.0,
+    "pauseMeanS": 30
+  },
+  "wan": {
+    "rateMbps": 500,
+    "delayMs": 10
+  },
+  "interference": {
+    "neighborBss": 1,
+    "neighborStas": 2,
+    "neighborDistanceM": 15,
+    "neighborWallLossDb": 12,
+    "neighborRateMbps": 10,
+    "neighborMeanOnS": 20,
+    "neighborMeanOffS": 40,
+    "waveform": {
+      "enabled": false,
+      "powerDbm": 10,
+      "distanceM": 6,
+      "periodMs": 16.67,
+      "dutyCycle": 0.5,
+      "meanOnS": 30,
+      "meanOffS": 90
+    }
+  },
+  "output": {
+    "prefix": "c038-s30002"
+  }
+}

@@ -18,6 +18,7 @@ ns-3-dev/
 !/docs/experiment.md
 !/docs/application-rates.md
 !/docs/rlc-am-retransmission.md
+!/docs/home-wifi/
 
 # Dataset archives generated outside results/.
 *.npz
@@ -40,6 +41,7 @@ __pycache__/
 # Local Python tests and test output.
 test_*.py
 !scripts/dataset/test_stream.py
+!experiments/knob-sweep/test_sweep.py
 *_test.py
 .pytest_cache/
 .coverage

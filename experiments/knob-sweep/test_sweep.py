@@ -62,5 +62,33 @@ class AggregationTests(unittest.TestCase):
             self.assertIsNone(result['ul_decoded_retry_pct'])
 
 
+class ProvenanceTests(unittest.TestCase):
+    def test_library_fix_changes_provenance_without_relinking_scenario(self):
+        import tempfile
+        from pathlib import Path
+        from unittest.mock import patch
+        import run_campaign
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            scenario = root/'scratch/home-wifi'
+            scenario.mkdir(parents=True)
+            (scenario/'main.cc').write_text('scenario')
+            shared = root/'json.cc'
+            shared.write_text('json reader')
+            binary = root/'home-wifi'
+            binary.write_bytes(b'unchanged executable')
+            libraries = root/'ns-3-dev/build/lib'
+            libraries.mkdir(parents=True)
+            library = libraries/'libns3-internet.so'
+            library.write_bytes(b'original TCP implementation')
+            with patch.multiple(run_campaign, ROOT=root, SCENARIO=scenario,
+                                SHARED_JSON=shared, BIN=binary):
+                before = run_campaign.source_hashes({'runs': []})
+                library.write_bytes(b'patched persist timer')
+                after = run_campaign.source_hashes({'runs': []})
+            self.assertEqual(before['binary'], after['binary'])
+            self.assertNotEqual(before, after)
+
+
 if __name__ == '__main__':
     unittest.main()

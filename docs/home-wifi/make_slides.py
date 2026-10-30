@@ -5,6 +5,7 @@ Requires python-pptx and matplotlib. Run from the repository root.
 import json
 import argparse
 import hashlib
+from datetime import datetime, timezone
 from pathlib import Path
 import matplotlib
 matplotlib.use('Agg')
@@ -21,12 +22,18 @@ parser.add_argument('--campaign', type=Path, default=ROOT/'results/home-wifi/kno
 args = parser.parse_args()
 campaign = args.campaign.resolve()
 DATA = campaign/'report.json'
+if not all((campaign/name).exists() for name in ('report.json', 'manifest.json', 'analysis-provenance.json', 'run-outcomes.json')):
+    raise SystemExit('Campaign is incomplete; leaving the existing deck unchanged.')
 manifest = json.loads((campaign/'manifest.json').read_text())
 analysis = json.loads((campaign/'analysis-provenance.json').read_text())
 outcomes = json.loads((campaign/'run-outcomes.json').read_text())['runs']
 if (analysis['completedRuns'] != len(manifest['runs']) or analysis['excludedRuns']
         or len(outcomes) != len(manifest['runs']) or any(r['exit'] != 0 for r in outcomes)):
     raise SystemExit('Deck requires a fully successful sweep and complete analysis')
+if analysis['manifestSha256'] != hashlib.sha256((campaign/'manifest.json').read_bytes()).hexdigest():
+    raise SystemExit('Analysis does not match the selected manifest')
+if {r['id'] for r in outcomes} != {r['id'] for r in manifest['runs']}:
+    raise SystemExit('Run outcomes do not match the selected manifest')
 rows = json.loads(DATA.read_text())
 seeds = manifest['settings']['rngRuns']
 sim_time = manifest['settings']['simTime']
@@ -53,6 +60,7 @@ provenance_paths = [DATA, campaign/'manifest.json', campaign/'analysis-provenanc
                     campaign/'source-hashes.json', campaign/'run-outcomes.json']
 (HERE/'deck-provenance.json').write_text(json.dumps(dict(
     campaign=str(campaign.relative_to(ROOT)), completedRuns=run_count,
+    generatedUtc=datetime.now(timezone.utc).isoformat(),
     settings=manifest['settings'],
     hashes={p.name: hashlib.sha256(p.read_bytes()).hexdigest() for p in provenance_paths}
 ), indent=2)+'\n')
@@ -142,3 +150,57 @@ with PdfPages(HERE/'home-ap-study.pdf') as pdf:
     pdf.savefig(fig); fig.savefig(HERE/f'slide-{i+1}.png',dpi=110); plt.close(fig)
 prs.save(HERE/'home-ap-study.pptx')
 print(HERE/'home-ap-study.pptx')
+
+summary = [
+    '# Patched home AP sweep', '',
+    f'Completed: **{run_count}/{run_count} simulations**, {len(manifest["groups"])} knobs, '
+    f'{sim_time:g} simulated seconds, {warmup:g} seconds of warmup, RNG runs {seeds}.', '',
+    f'Source: `{campaign.relative_to(ROOT)}`. Every observation uses the patched simulator. '
+    'The original sweep is preserved separately.', '',
+    '| Comparison | Low level | High level | Mean KPI, low → high |',
+    '|---|---|---|---|',
+    f'| Client load scale | 0.5 | 2 | AP busy time {load_low:.1f}% → {load_high:.1f}% |',
+    f'| Neighbor offered rate | 2 Mbit/s | 80 Mbit/s | AP busy time {neighbor_low:.1f}% → {neighbor_high:.1f}% |',
+    f'| Channel width | 20 MHz | 80 MHz | DL MAC delay {delay_low:.2f} → {delay_high:.2f} ms |', '',
+    'The previously failing AP-power level now includes both seeds. Error bars in '
+    'the plots are sample standard deviations across seeds, not confidence intervals. '
+    'These short runs establish simulation sensitivity; they do not establish precise '
+    'population effect sizes or evaluate a trained estimator.', '',
+    f'Full metrics and paired effects: `{campaign.relative_to(ROOT)}/report.md`.',
+    'Deck source fingerprints: [deck-provenance.json](deck-provenance.json).',
+]
+(HERE/'latest-results.md').write_text('\n'.join(summary)+'\n')
+(HERE/'README.md').write_text(f"""# Home AP study slides
+
+- [PowerPoint deck](home-ap-study.pptx)
+- [PDF deck](home-ap-study.pdf)
+- [Patched sweep results](latest-results.md)
+
+Seven slides cover context, AP observation tiers, 20 controlled knobs, metrics,
+and three illustrative plots. All {run_count} runs succeeded with the patched
+TCP implementation. Points are means across {len(seeds)} RNG runs; error bars
+are sample standard deviations, not confidence intervals. This deck uses only
+the patched sweep; no observations from the original binary are mixed in.
+
+Regenerate from the complete `{campaign.relative_to(ROOT)}` campaign:
+
+```bash
+python3 -m pip install python-pptx matplotlib
+python3 docs/home-wifi/make_slides.py --campaign {campaign.relative_to(ROOT)}
+```
+
+PNG previews and vector SVG plots accompany the editable deck. Manifest,
+analysis and run-outcome fingerprints are saved in `deck-provenance.json`.
+""")
+# Publish a completion marker only after all deliverables have been produced.
+with __import__('zipfile').ZipFile(HERE/'home-ap-study.pptx') as archive:
+    slide_files = [n for n in archive.namelist()
+                   if n.startswith('ppt/slides/slide') and n.endswith('.xml')]
+    if len(slide_files) != len(slides):
+        raise RuntimeError('PPTX slide count mismatch')
+(campaign/'deck-updated.json').write_text(json.dumps(dict(
+    completedRuns=run_count, slides=len(slides),
+    generatedUtc=datetime.now(timezone.utc).isoformat(),
+    artifacts={name: hashlib.sha256((HERE/name).read_bytes()).hexdigest()
+               for name in ('home-ap-study.pptx', 'home-ap-study.pdf')}
+), indent=2)+'\n')

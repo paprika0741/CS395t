@@ -21,6 +21,7 @@
 #include "ns3/applications-module.h"
 #include "ns3/core-module.h"
 #include "ns3/flow-monitor-helper.h"
+#include "ns3/interference-helper.h"
 #include "ns3/internet-module.h"
 #include "ns3/mobility-module.h"
 #include "ns3/multi-model-spectrum-channel.h"
@@ -32,7 +33,9 @@
 #include "ns3/wifi-module.h"
 #include "ns3/yans-wifi-helper.h"
 
+#include <algorithm>
 #include <chrono>
+#include <cstdlib>
 #include <cmath>
 #include <fstream>
 #include <iostream>
@@ -134,6 +137,62 @@ DrawDevice(const HomeConfig& cfg, Ptr<UniformRandomVariable> u)
     return static_cast<DeviceType>(type);
 }
 
+
+/**
+ * Memory diagnostics (only with the environment variable HW_MEMDIAG set): every 5 s of
+ * simulated time, the process RSS and, per Wi-Fi device, the interference helper's recorded
+ * power changes, whether it is marked as receiving, and the MAC queue lengths.
+ */
+void
+MemDiag()
+{
+    std::ifstream status("/proc/self/status");
+    std::string line;
+    std::string rss = "?";
+    while (std::getline(status, line))
+    {
+        if (line.rfind("VmRSS:", 0) == 0)
+        {
+            rss = line.substr(6);
+        }
+    }
+    std::cout << "memdiag t=" << Simulator::Now().GetSeconds() << " rss=" << rss << '\n';
+    for (auto it = NodeList::Begin(); it != NodeList::End(); ++it)
+    {
+        for (uint32_t d = 0; d < (*it)->GetNDevices(); ++d)
+        {
+            auto dev = DynamicCast<WifiNetDevice>((*it)->GetDevice(d));
+            if (!dev)
+            {
+                continue;
+            }
+            for (uint8_t l = 0; l < dev->GetNPhys(); ++l)
+            {
+                auto phy = dev->GetPhy(l);
+                auto ih = phy->GetInterferenceHelper();
+                std::size_t queued = 0;
+                for (auto ac : {AC_BE, AC_BK, AC_VI, AC_VO})
+                {
+                    if (auto txop = dev->GetMac()->GetQosTxop(ac))
+                    {
+                        queued += txop->GetWifiMacQueue()->GetNPackets();
+                    }
+                }
+                std::cout << "memdiag   node=" << (*it)->GetId() << " dev=" << d
+                          << " state=" << phy->GetState()->GetState()
+                          << " nichanges=" << (ih ? ih->GetNiChangeCount() : 0)
+                          << " rxing=" << (ih ? ih->IsRxing(phy->GetCurrentFrequencyRange()) : false)
+                          << " macq=" << queued << '\n';
+                if (ih && ih->IsRxing(phy->GetCurrentFrequencyRange()) && !phy->IsStateRx())
+                {
+                    std::cout << "memdiag     stuck? " << phy->GetRxDebugState() << '\n';
+                }
+            }
+        }
+    }
+    Simulator::Schedule(Seconds(5), &MemDiag);
+}
+
 } // namespace
 
 /** Build the home, its neighbors and the interferer, run, and write traces and a summary. */
@@ -153,16 +212,25 @@ main(int argc, char* argv[])
     const std::string dir = PrepareOutputDirectory(cfg, outDir);
     const Time simStop = Seconds(cfg.simTime);
 
-    // Hosts behave like current Linux: CUBIC, 1448-byte segments and autotuned (large) buffers.
+    // Hosts behave like current Linux: CUBIC, 1448-byte segments, autotuned (large) buffers and
+    // a 40 ms delayed-ACK timeout.
     Config::SetDefault("ns3::TcpL4Protocol::SocketType", TypeIdValue(TcpCubic::GetTypeId()));
     Config::SetDefault("ns3::TcpSocket::SegmentSize", UintegerValue(1448));
     Config::SetDefault("ns3::TcpSocket::SndBufSize", UintegerValue(4 << 20));
     Config::SetDefault("ns3::TcpSocket::RcvBufSize", UintegerValue(4 << 20));
+    // Linux's minimum delayed-ACK timeout (ns-3's default is 200 ms).
+    Config::SetDefault("ns3::TcpSocket::DelAckTimeout", TimeValue(MilliSeconds(40)));
     // A packet still undelivered 2 s after it was last seen counts as lost.
     Config::SetDefault("ns3::FlowMonitor::MaxPerHopDelay", TimeValue(Seconds(2)));
 
+    // Home clients, neighbors and the waveform source draw positions from separate streams, so
+    // adding a neighbor or the waveform does not change the home's own draws (matched seeds).
     auto placement = CreateObject<UniformRandomVariable>();
     placement->SetStream(kPlacementStream);
+    auto neighborPlacement = CreateObject<UniformRandomVariable>();
+    neighborPlacement->SetStream(kPlacementStream + 1);
+    auto waveformPlacement = CreateObject<UniformRandomVariable>();
+    waveformPlacement->SetStream(kPlacementStream + 2);
 
     // Nodes and positions. The AP is at the center of the home; the server is behind the WAN.
     auto server = CreateObject<Node>();
@@ -179,6 +247,19 @@ main(int argc, char* argv[])
         mobile.push_back(cfg.mobilityEnabled &&
                          cfg.devices[static_cast<std::size_t>(devices.back())].mobile);
         PlaceClient(cfg, clients.Get(c), mobile.back(), placement);
+    }
+    // Band steering at association: a dual-band AP sends single-band devices, and dual-band
+    // clients whose expected 5 GHz signal (log-distance plus walls at the initial position) is
+    // below steerRssiDbm, to its 2.4 GHz radio. Clients keep their band for the run.
+    std::vector<bool> band24(cfg.clientCount, false);
+    for (uint32_t c = 0; cfg.dualBand && c < cfg.clientCount; ++c)
+    {
+        const Vector p = clients.Get(c)->GetObject<MobilityModel>()->GetPosition();
+        const double d = std::max(1.0, std::hypot(p.x, p.y));
+        const double walls = std::min<double>(cfg.maxWalls, std::floor(d / cfg.wallSpacingM));
+        const double rssi = cfg.apTxPowerDbm - cfg.referenceLossDb -
+                            10.0 * cfg.pathLossExponent * std::log10(d) - walls * cfg.wallLossDb;
+        band24[c] = !cfg.devices[static_cast<std::size_t>(devices[c])].dualBand || rssi < cfg.steerRssiDbm;
     }
 
     // Indoor channel: log-distance, then per-node walls/shadowing/blockage and the apartment
@@ -206,13 +287,14 @@ main(int argc, char* argv[])
     for (uint32_t b = 0; b < cfg.neighborBss; ++b)
     {
         neighbors[b].Create(1 + cfg.neighborStas);
-        const double angle = placement->GetValue(0.0, 2 * std::numbers::pi);
+        const double angle = neighborPlacement->GetValue(0.0, 2 * std::numbers::pi);
         const double x = cfg.neighborDistanceM * std::cos(angle);
         const double y = cfg.neighborDistanceM * std::sin(angle);
         Place(neighbors[b].Get(0), x, y);
         for (uint32_t s = 1; s <= cfg.neighborStas; ++s)
         {
-            Place(neighbors[b].Get(s), x + placement->GetValue(-4, 4), y + placement->GetValue(-4, 4));
+            Place(neighbors[b].Get(s), x + neighborPlacement->GetValue(-4, 4),
+                  y + neighborPlacement->GetValue(-4, 4));
         }
         for (uint32_t i = 0; i < neighbors[b].GetN(); ++i)
         {
@@ -244,26 +326,64 @@ main(int argc, char* argv[])
     }
     WifiPhyHelper& phy = spectrum ? static_cast<WifiPhyHelper&>(spectrumPhy) : yansPhy;
     const std::string band = cfg.band == "5GHz" ? "BAND_5GHZ" : "BAND_2_4GHZ";
-    phy.Set("ChannelSettings",
-            StringValue("{0, " + std::to_string(cfg.channelWidthMhz) + ", " + band + ", 0}"));
+    const std::string mainChannel = "{0, " + std::to_string(cfg.channelWidthMhz) + ", " + band + ", 0}";
+    const std::string channel24 = "{0, 20, BAND_2_4GHZ, 0}";
+    phy.Set("ChannelSettings", StringValue(mainChannel));
     phy.Set("Antennas", UintegerValue(cfg.spatialStreams));
     phy.Set("MaxSupportedTxSpatialStreams", UintegerValue(cfg.spatialStreams));
     phy.Set("MaxSupportedRxSpatialStreams", UintegerValue(cfg.spatialStreams));
 
-    // Install one BSS (AP first, then its stations) with the given SSID.
-    auto installBss = [&](const std::string& ssid, Ptr<Node> apNode, NodeContainer stations) {
-        WifiMacHelper mac;
-        phy.Set("TxPowerStart", DoubleValue(cfg.apTxPowerDbm));
-        phy.Set("TxPowerEnd", DoubleValue(cfg.apTxPowerDbm));
-        mac.SetType("ns3::ApWifiMac", "Ssid", SsidValue(Ssid(ssid)));
-        NetDeviceContainer result = wifi.Install(phy, mac, apNode);
+    // Install one BSS (AP first, then its stations) with the given SSID and AP power.
+    // wifi.apTxPowerDbm sets the home AP only, so sweeping it leaves the neighbors unchanged.
+    // The home AP runs the OFDMA scheduler when wifi.ofdma is on; neighbor APs never do.
+    auto installBss = [&](const std::string& ssid, Ptr<Node> apNode, NodeContainer stations,
+                          double apPowerDbm, const std::string& channelSettings, bool ofdma) {
+        phy.Set("ChannelSettings", StringValue(channelSettings));
+        WifiMacHelper apMac;
+        phy.Set("TxPowerStart", DoubleValue(apPowerDbm));
+        phy.Set("TxPowerEnd", DoubleValue(apPowerDbm));
+        apMac.SetType("ns3::ApWifiMac", "Ssid", SsidValue(Ssid(ssid)));
+        if (ofdma)
+        {
+            apMac.SetMultiUserScheduler("ns3::RrMultiUserScheduler",
+                                        "EnableUlOfdma", BooleanValue(cfg.ofdma == "dl-ul"),
+                                        "EnableBsrp", BooleanValue(false));
+        }
+        NetDeviceContainer result = wifi.Install(phy, apMac, apNode);
+        WifiMacHelper staMac;
         phy.Set("TxPowerStart", DoubleValue(cfg.staTxPowerDbm));
         phy.Set("TxPowerEnd", DoubleValue(cfg.staTxPowerDbm));
-        mac.SetType("ns3::StaWifiMac", "Ssid", SsidValue(Ssid(ssid)));
-        result.Add(wifi.Install(phy, mac, stations));
+        staMac.SetType("ns3::StaWifiMac", "Ssid", SsidValue(Ssid(ssid)));
+        result.Add(wifi.Install(phy, staMac, stations));
+        phy.Set("ChannelSettings", StringValue(mainChannel));
         return result;
     };
-    NetDeviceContainer homeDevices = installBss("home", ap, clients);
+    // Home: the main radio with its clients, then (dual-band) the 2.4 GHz radio with the
+    // steered clients. Each radio is its own BSS with the same SSID and its own subnet.
+    NodeContainer clientsMain;
+    NodeContainer clients24;
+    for (uint32_t c = 0; c < cfg.clientCount; ++c)
+    {
+        (band24[c] ? clients24 : clientsMain).Add(clients.Get(c));
+    }
+    const bool ofdma = cfg.ofdma != "off";
+    NetDeviceContainer homeDevices = installBss("home", ap, clientsMain, cfg.apTxPowerDbm, mainChannel, ofdma);
+    NetDeviceContainer homeDevices24;
+    if (cfg.dualBand)
+    {
+        homeDevices24 = installBss("home", ap, clients24, cfg.apTxPowerDbm, channel24, ofdma);
+    }
+    // Device of each client, in client order.
+    std::vector<Ptr<WifiNetDevice>> clientDevice(cfg.clientCount);
+    {
+        uint32_t mainIndex = 1;
+        uint32_t index24 = 1;
+        for (uint32_t c = 0; c < cfg.clientCount; ++c)
+        {
+            clientDevice[c] = DynamicCast<WifiNetDevice>(
+                band24[c] ? homeDevices24.Get(index24++) : homeDevices.Get(mainIndex++));
+        }
+    }
     std::vector<NetDeviceContainer> neighborDevices;
     for (uint32_t b = 0; b < cfg.neighborBss; ++b)
     {
@@ -272,18 +392,25 @@ main(int argc, char* argv[])
         {
             stations.Add(neighbors[b].Get(s));
         }
-        neighborDevices.push_back(installBss("neighbor-" + std::to_string(b), neighbors[b].Get(0), stations));
+        neighborDevices.push_back(installBss("neighbor-" + std::to_string(b), neighbors[b].Get(0), stations,
+                                             cfg.neighborApTxPowerDbm, mainChannel, false));
     }
+    // Home streams first: the neighbors' devices come last, so their number does not shift the
+    // fading and mobility streams of the home.
     int64_t stream = 100;
     stream += WifiHelper::AssignStreams(homeDevices, stream);
-    for (auto& devicesOfBss : neighborDevices)
+    if (cfg.dualBand)
     {
-        stream += WifiHelper::AssignStreams(devicesOfBss, stream);
+        stream += WifiHelper::AssignStreams(homeDevices24, stream);
     }
     stream += pathLoss->AssignStreams(stream);
     for (uint32_t c = 0; c < cfg.clientCount; ++c)
     {
         stream += clients.Get(c)->GetObject<MobilityModel>()->AssignStreams(stream);
+    }
+    for (auto& devicesOfBss : neighborDevices)
+    {
+        stream += WifiHelper::AssignStreams(devicesOfBss, stream);
     }
 
     // IP: WAN /30, home LAN behind the AP, one subnet per neighbor BSS.
@@ -305,6 +432,24 @@ main(int argc, char* argv[])
     const Ipv4Address serverAddr = wanIfs.GetAddress(0);
     address.SetBase("192.168.1.0", "255.255.255.0");
     Ipv4InterfaceContainer homeIfs = address.Assign(homeDevices);
+    Ipv4InterfaceContainer homeIfs24;
+    if (cfg.dualBand)
+    {
+        address.SetBase("192.168.2.0", "255.255.255.0");
+        homeIfs24 = address.Assign(homeDevices24);
+    }
+    // Address of each client and of the AP radio that serves it.
+    std::vector<Ipv4Address> clientAddr(cfg.clientCount);
+    std::vector<Ipv4Address> gatewayAddr(cfg.clientCount);
+    {
+        uint32_t mainIndex = 1;
+        uint32_t index24 = 1;
+        for (uint32_t c = 0; c < cfg.clientCount; ++c)
+        {
+            clientAddr[c] = band24[c] ? homeIfs24.GetAddress(index24++) : homeIfs.GetAddress(mainIndex++);
+            gatewayAddr[c] = band24[c] ? homeIfs24.GetAddress(0) : homeIfs.GetAddress(0);
+        }
+    }
     std::vector<std::vector<Ipv4Address>> neighborStations(cfg.neighborBss);
     for (uint32_t b = 0; b < cfg.neighborBss; ++b)
     {
@@ -320,10 +465,14 @@ main(int argc, char* argv[])
     Ipv4StaticRoutingHelper routing;
     routing.GetStaticRouting(server->GetObject<Ipv4>())
         ->AddNetworkRouteTo("192.168.1.0", "255.255.255.0", wanIfs.GetAddress(1), 1);
+    if (cfg.dualBand)
+    {
+        routing.GetStaticRouting(server->GetObject<Ipv4>())
+            ->AddNetworkRouteTo("192.168.2.0", "255.255.255.0", wanIfs.GetAddress(1), 1);
+    }
     for (uint32_t c = 0; c < cfg.clientCount; ++c)
     {
-        routing.GetStaticRouting(clients.Get(c)->GetObject<Ipv4>())
-            ->SetDefaultRoute(homeIfs.GetAddress(0), 1);
+        routing.GetStaticRouting(clients.Get(c)->GetObject<Ipv4>())->SetDefaultRoute(gatewayAddr[c], 1);
     }
 
     // Every host absorbs TCP and UDP on fixed ports.
@@ -351,28 +500,32 @@ main(int argc, char* argv[])
     events << "time_s,client,event,value\n";
     std::ofstream clientInfo(dir + "/clients.csv");
     NS_ABORT_MSG_IF(!clientInfo, "cannot open " << dir << "/clients.csv");
-    clientInfo << "client,device,churn,mobile,present_at_start,mac,ip,x_m,y_m,distance_m\n";
+    clientInfo << "client,device,churn,mobile,present_at_start,mac,ip,x_m,y_m,distance_m,band\n";
 
     // Clients, each with its own link dynamics and activity process.
     auto apDevice = DynamicCast<WifiNetDevice>(homeDevices.Get(0));
+    auto apDevice24 = cfg.dualBand ? DynamicCast<WifiNetDevice>(homeDevices24.Get(0)) : nullptr;
     auto apMobility = ap->GetObject<MobilityModel>();
     ApObserver::Inputs observed;
     observed.apDevice = apDevice;
+    observed.apDevice24 = apDevice24;
+    observed.apNode = ap;
     for (uint32_t c = 0; c < cfg.clientCount; ++c)
     {
-        auto device = DynamicCast<WifiNetDevice>(homeDevices.Get(c + 1));
+        auto device = clientDevice[c];
         auto mobility = clients.Get(c)->GetObject<MobilityModel>();
         auto link = CreateObject<ClientLinkDynamics>();
         link->Setup(cfg, homeLoss, mobility, apMobility, kLinkStream + 10 * c);
+        link->SetBand24(band24[c]);
         link->Start();
 
         HomeClient::Endpoints endpoints;
         endpoints.sta = clients.Get(c);
         endpoints.server = server;
         endpoints.device = device;
-        endpoints.staAddr = homeIfs.GetAddress(c + 1);
+        endpoints.staAddr = clientAddr[c];
         endpoints.serverAddr = serverAddr;
-        endpoints.apAddr = apDevice->GetMac()->GetAddress();
+        endpoints.apAddr = (band24[c] ? apDevice24 : apDevice)->GetMac()->GetAddress();
         auto client = CreateObject<HomeClient>();
         client->Setup(cfg, c, devices[c], endpoints, &events, kClientStream + 10 * c);
         const double presentShare = cfg.meanPresentS / (cfg.meanPresentS + cfg.meanAbsentS);
@@ -383,8 +536,9 @@ main(int argc, char* argv[])
         clientInfo << c << ',' << DeviceTypeToString(devices[c]) << ',' << client->Churns() << ','
                    << mobile[c] << ',' << present << ',' << device->GetMac()->GetAddress() << ','
                    << endpoints.staAddr << ',' << p.x << ',' << p.y << ',' << link->GetDistanceM()
-                   << '\n';
+                   << ',' << (band24[c] ? "2.4GHz" : cfg.band) << '\n';
         observed.clientDevices.push_back(device);
+        observed.clientBand24.push_back(band24[c]);
         observed.clientAddrs.push_back(endpoints.staAddr);
         observed.clients.push_back(client);
         observed.links.push_back(link);
@@ -406,7 +560,7 @@ main(int argc, char* argv[])
     if (cfg.waveformEnabled)
     {
         auto node = CreateObject<Node>();
-        const double angle = placement->GetValue(0.0, 2 * std::numbers::pi);
+        const double angle = waveformPlacement->GetValue(0.0, 2 * std::numbers::pi);
         Place(node, cfg.waveformDistanceM * std::cos(angle), cfg.waveformDistanceM * std::sin(angle));
         auto waveform = CreateObject<WaveformInterferer>();
         const auto apPhy = apDevice->GetPhy();
@@ -422,6 +576,10 @@ main(int argc, char* argv[])
     observed.monitor = monitor;
     observed.classifier = DynamicCast<Ipv4FlowClassifier>(flowHelper.GetClassifier());
     observed.apQueueDisc = ap->GetObject<TrafficControlLayer>()->GetRootQueueDiscOnDevice(apDevice);
+    if (apDevice24)
+    {
+        observed.apQueueDisc24 = ap->GetObject<TrafficControlLayer>()->GetRootQueueDiscOnDevice(apDevice24);
+    }
     auto observer = CreateObject<ApObserver>();
     observer->Setup(cfg, observed, dir);
     observer->Start(Seconds(cfg.warmUp));
@@ -434,6 +592,8 @@ main(int argc, char* argv[])
               << +apPhy->GetChannelNumber() << " (" << apPhy->GetFrequency() << " MHz, "
               << cfg.channelWidthMhz << " MHz) nss=" << cfg.spatialStreams << " phy=" << cfg.phyModel
               << " rate=" << cfg.rateManager << '\n';
+    std::cout << "config ofdma=" << cfg.ofdma << " dualBand=" << cfg.dualBand
+              << " clients24=" << std::count(band24.begin(), band24.end(), true) << '\n';
     std::cout << "config clients=" << cfg.clientCount << " churn=" << cfg.churnEnabled
               << " mobility=" << cfg.mobilityEnabled << " loadScale=" << cfg.loadScale
               << " activityTimeScale=" << cfg.activityTimeScale << '\n';
@@ -444,6 +604,10 @@ main(int argc, char* argv[])
               << " ms apQueueDisc=" << (observed.apQueueDisc ? observed.apQueueDisc->GetInstanceTypeId().GetName() : "none")
               << '\n';
 
+    if (std::getenv("HW_MEMDIAG"))
+    {
+        Simulator::Schedule(Seconds(1), &MemDiag);
+    }
     Simulator::Stop(simStop);
     Simulator::Run();
     const uint64_t bins = observer->Finish();

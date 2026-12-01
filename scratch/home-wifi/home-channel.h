@@ -66,6 +66,9 @@ class ClientLinkDynamics : public Object
                Ptr<MobilityModel> client,
                Ptr<MobilityModel> ap,
                int64_t stream);
+    /** The client uses the 2.4 GHz radio: 6.5 dB less spreading loss than at 5.18 GHz (free space,
+     * 20 log10 of the frequency ratio) and walls attenuating 30% fewer dB. Call before Start. */
+    void SetBand24(bool band24);
     /** Draw the initial state and begin periodic updates. */
     void Start();
 
@@ -95,6 +98,8 @@ class ClientLinkDynamics : public Object
     Ptr<ExponentialRandomVariable> m_blockageLength;
 
     double m_wallOffset{0.0}; ///< Fixed per-client fraction of a wall, so equal distances differ.
+    double m_bandGainDb{0.0}; ///< Lower path loss of the 2.4 GHz band, applied to the link only.
+    double m_wallScale{1.0};  ///< Wall loss scale of the band.
     double m_shadowDb{0.0};   ///< Current shadowing term.
     Time m_blockedUntil;      ///< End of the current blockage, if any.
     EventId m_event;          ///< Next update.

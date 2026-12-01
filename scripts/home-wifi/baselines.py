@@ -19,6 +19,10 @@ delay spikes (y(t+h) > 2 y(t) and +20 ms), and F1 for "client active at t+h"
 (ground truth) predicted from the AP-visible traffic of the last second. Results
 are the mean and standard deviation over RNG replicates. Splits other than train
 and validation (test, heldout:*) are reported.
+
+Traces sampled finer than --bin-ms (e.g. every 10 ms) are first combined into --bin-ms bins
+with the tokenizer's rules (sums, sample-weighted means, last values), so the baselines see
+the same 100 ms resolution as the 100 ms-token models and --horizons/--history stay in 100 ms bins.
 """
 
 import argparse
@@ -28,7 +32,8 @@ from pathlib import Path
 
 import numpy as np
 
-from home_dataset import AP_COLUMNS, CLIENT_COLUMNS
+from home_dataset import AP_COLUMNS, AUX_CLIENT_COLUMNS, CLIENT_COLUMNS
+from tokenize_home import AP_AGG, CLIENT_AGG, CLIENT_WEIGHTED, aggregate
 
 ALPHAS = (0.05, 0.1, 0.2, 0.5, 0.8)
 
@@ -247,14 +252,23 @@ def main():
     parser.add_argument('--active-bytes', type=float, default=10_000,
                         help='AP-visible bytes in the last second that count as active')
     parser.add_argument('--out', type=Path, help='default: <dataset>/baselines')
+    parser.add_argument('--bin-ms', type=int, default=100,
+                        help='combine finer trace bins into bins of this length first')
     args = parser.parse_args()
 
     index = json.loads((args.dataset/'index.json').read_text())
-    interval_s = index['intervalS']
+    trace_ms = round(index['intervalS'] * 1000)
+    if args.bin_ms % trace_ms:
+        raise SystemExit(f'--bin-ms must be a multiple of the {trace_ms} ms trace bin')
+    k = args.bin_ms // trace_ms
+    interval_s = index['intervalS'] * k
     by_split = {}
     for entry in index['runs']:
         with np.load(args.dataset/entry['path']) as saved:
-            run = dict(client=saved['client'], ap=saved['ap'], rngRun=entry['rngRun'])
+            aux = ({name: saved['client_aux'][..., i] for i, name in enumerate(AUX_CLIENT_COLUMNS)}
+                   if 'client_aux' in saved.files else None)
+            run = dict(client=aggregate(saved['client'], CLIENT_COLUMNS, CLIENT_AGG, CLIENT_WEIGHTED, k, aux),
+                       ap=aggregate(saved['ap'], AP_COLUMNS, AP_AGG, {}, k), rngRun=entry['rngRun'])
         run['series'] = series(run, interval_s, args.smooth)
         by_split.setdefault(entry['split'], []).append(run)
     if 'train' not in by_split:

@@ -14,8 +14,11 @@
 
 #include <algorithm>
 #include <cmath>
+#include <fstream>
 #include <limits>
+#include <map>
 #include <numeric>
+#include <sstream>
 
 namespace ns3
 {
@@ -36,6 +39,71 @@ HomeClient::GetTypeId()
 }
 
 /** Store the run config and endpoints, create random streams and follow STA association. */
+namespace
+{
+/** One rendition of a recorded DASH title: height, declared bitrate and segment sizes. */
+struct Rendition
+{
+    uint32_t height{0};
+    double bps{0.0};
+    std::vector<uint64_t> bytes;
+};
+
+/** Titles of <dir>/video-segments.csv (scripts/home-wifi/workloads/video_segments.py), each a
+ * ladder sorted by bitrate; cached per directory. */
+const std::vector<std::vector<Rendition>>&
+VideoLibrary(const std::string& dir)
+{
+    static std::map<std::string, std::vector<std::vector<Rendition>>> cache;
+    if (const auto it = cache.find(dir); it != cache.end())
+    {
+        return it->second;
+    }
+    const std::string path = dir + "/video-segments.csv";
+    std::ifstream in(path);
+    NS_ABORT_MSG_IF(!in, "cannot open " << path);
+    std::string line;
+    std::getline(in, line);
+    if (!line.empty() && line.back() == '\r')
+    {
+        line.pop_back();
+    }
+    NS_ABORT_MSG_IF(line != "title,rung,width,height,declared_bps,segment,bytes", path << ": unexpected header");
+    std::map<std::string, std::map<uint32_t, Rendition>> titles;
+    while (std::getline(in, line))
+    {
+        if (!line.empty() && line.back() == '\r')
+        {
+            line.pop_back();
+        }
+        std::vector<std::string> f;
+        std::stringstream row(line);
+        for (std::string cell; std::getline(row, cell, ',');)
+        {
+            f.push_back(cell);
+        }
+        NS_ABORT_MSG_IF(f.size() != 7, path << ": bad row '" << line << "'");
+        Rendition& r = titles[f[0]][static_cast<uint32_t>(std::stoul(f[1]))];
+        r.height = static_cast<uint32_t>(std::stoul(f[3]));
+        r.bps = std::stod(f[4]);
+        r.bytes.push_back(std::stoull(f[6]));
+    }
+    auto& library = cache[dir];
+    for (auto& [title, rungs] : titles)
+    {
+        std::vector<Rendition> ladder;
+        for (auto& [rung, rendition] : rungs)
+        {
+            ladder.push_back(rendition);
+        }
+        std::sort(ladder.begin(), ladder.end(), [](const auto& a, const auto& b) { return a.bps < b.bps; });
+        library.push_back(ladder);
+    }
+    NS_ABORT_MSG_IF(library.empty(), path << ": no titles");
+    return library;
+}
+} // namespace
+
 void
 HomeClient::Setup(const HomeConfig& cfg,
                   uint32_t index,
@@ -50,6 +118,7 @@ HomeClient::Setup(const HomeConfig& cfg,
     m_ep = endpoints;
     m_events = events;
     m_churns = cfg.churnEnabled && cfg.devices[static_cast<std::size_t>(type)].churn;
+    m_stream = stream;
     m_uniform = CreateObject<UniformRandomVariable>();
     m_uniform->SetStream(stream);
     m_exp = CreateObject<ExponentialRandomVariable>();
@@ -95,7 +164,12 @@ HomeClient::GetTcp() const
     double srttSum = 0.0;
     uint32_t srttCount = 0;
     TcpSnapshot s{std::numeric_limits<double>::quiet_NaN(), 0.0, 0};
-    for (const auto& tcp : m_tcp)
+    std::vector<Ptr<TcpObjectSource>> sources(m_tcp);
+    for (const auto& [id, conn] : m_browse)
+    {
+        sources.push_back(conn.tcp);
+    }
+    for (const auto& tcp : sources)
     {
         if (!tcp->IsConnected())
         {
@@ -214,7 +288,8 @@ HomeClient::Associated(Mac48Address bssid)
         source->Start(downlink ? m_ep.server : m_ep.sta,
                       InetSocketAddress(peer, kUdpSinkPort),
                       keepalive,
-                      downlink ? &m_state.offeredDl : &m_state.offeredUl);
+                      downlink ? &m_state.offeredDl : &m_state.offeredUl,
+                      NextUdpStream());
         m_keepalive.push_back(source);
     }
     NextActivity(std::nullopt);
@@ -234,6 +309,27 @@ void
 HomeClient::NextActivity(std::optional<Activity> ended)
 {
     auto weights = m_cfg.devices[static_cast<std::size_t>(m_type)].weights;
+    if (!ended)
+    {
+        // First activity after an arrival: draw from the long-run time share instead of the
+        // jump weights, so runs start in the stationary state rather than with every client
+        // beginning a fresh session at t = 0. With "never repeat the ended activity", the
+        // embedded chain visits activity i in proportion to w_i (S - w_i); its time share
+        // also scales with the mean dwell d_i. Dwell is exponential, hence memoryless, so a
+        // fresh dwell is the correct residual time.
+        const double total = std::accumulate(weights.begin(), weights.end(), 0.0);
+        auto share = weights;
+        double sum = 0.0;
+        for (std::size_t a = 0; a < kActivityCount; ++a)
+        {
+            share[a] = weights[a] * (total - weights[a]) * m_cfg.meanDwellS[a];
+            sum += share[a];
+        }
+        if (sum > 0.0 && std::isfinite(sum))
+        {
+            weights = share;
+        }
+    }
     if (ended)
     {
         auto others = weights;
@@ -286,6 +382,23 @@ HomeClient::BeginActivity(Activity activity)
         RequestPage(session);
         break;
     case Activity::Video: {
+        m_videoBufferS = 0.0;
+        m_videoPlaying = false;
+        m_recordedVideo = !t.traceDir.empty();
+        if (m_recordedVideo)
+        {
+            // A real title from a random point, its rung chosen per segment from throughput.
+            const auto& library = VideoLibrary(t.traceDir);
+            m_videoTitle = std::min<std::size_t>(library.size() - 1,
+                                                 static_cast<std::size_t>(m_uniform->GetValue() * library.size()));
+            m_videoSegment = static_cast<std::size_t>(m_uniform->GetValue() *
+                                                      library[m_videoTitle].front().bytes.size());
+            m_throughputBps.clear();
+            m_videoRung = std::numeric_limits<std::size_t>::max();
+            OpenTcp(true);
+            RequestSegment(session);
+            break;
+        }
         const double lo = std::log(t.videoMinMbps);
         const double hi = std::log(t.videoMaxMbps);
         const double mbps = std::exp(m_uniform->GetValue(lo, std::max(lo, hi))) * load;
@@ -298,8 +411,16 @@ HomeClient::BeginActivity(Activity activity)
         break;
     }
     case Activity::Call:
-        OpenUdp(true, Frames(t.callRateMbps * load, t.callFps, 0.3));
-        OpenUdp(false, Frames(t.callRateMbps * load, t.callFps, 0.3));
+        if (!t.traceDir.empty() && !t.callApps.empty())
+        {
+            const std::string app = Pick(t.callApps);
+            Log("call-app", app);
+            OpenCall(true, Replay("call-" + app + "-dl"));
+            OpenCall(false, Replay("call-" + app + "-ul"));
+            break;
+        }
+        OpenCall(true, Frames(t.callRateMbps * load, t.callFps, 0.3));
+        OpenCall(false, Frames(t.callRateMbps * load, t.callFps, 0.3));
         break;
     case Activity::Gaming: {
         UdpFrameSource::Shape tick;
@@ -308,6 +429,7 @@ HomeClient::BeginActivity(Activity activity)
         tick.frameBytes = t.gamingDlBytes;
         OpenUdp(true, tick);
         tick.frameBytes = t.gamingUlBytes;
+        tick.intervalS = 1.0 / t.gamingUlHz;
         OpenUdp(false, tick);
         break;
     }
@@ -318,7 +440,31 @@ HomeClient::BeginActivity(Activity activity)
         OpenTcp(false)->SetBulk();
         break;
     case Activity::Camera:
+        if (!t.traceDir.empty() && !t.cameraTraces.empty())
+        {
+            const std::string camera = Pick(t.cameraTraces);
+            Log("camera-trace", camera);
+            if (t.cameraTcp)
+            {
+                // The recorded cameras upload over TCP/TLS: replay their bytes through TCP.
+                OpenTcp(false)->ReplayTrace(LoadTrace(t.traceDir + "/camera-" + camera + "-ul.csv"),
+                                            load,
+                                            NextUdpStream());
+                break;
+            }
+            OpenUdp(false, Replay("camera-" + camera + "-ul"));
+            break;
+        }
         OpenUdp(false, Frames(t.cameraRateMbps * load, t.cameraFps, 0.4));
+        break;
+    case Activity::Browse:
+        m_pageOutstanding = 0;
+        m_beacon = OpenTcp(false);
+        m_beaconEvent = Simulator::Schedule(Seconds(m_exp->GetValue(t.browseBeaconMeanS, 0)),
+                                            &HomeClient::BrowseBeacon,
+                                            this,
+                                            session);
+        RequestBrowsePage(session);
         break;
     }
 }
@@ -330,6 +476,15 @@ HomeClient::EndActivity()
     ++m_session;
     m_activityEnd.Cancel();
     m_sessionEvent.Cancel();
+    m_beaconEvent.Cancel();
+    m_beacon = nullptr; // also in m_tcp, stopped below
+    for (auto& [id, conn] : m_browse)
+    {
+        conn.idleClose.Cancel();
+        conn.tcp->Stop();
+        m_closed.push_back(conn.tcp);
+    }
+    m_browse.clear();
     for (auto& tcp : m_tcp)
     {
         tcp->Stop();
@@ -340,8 +495,14 @@ HomeClient::EndActivity()
         udp->Stop();
         m_closed.push_back(udp);
     }
+    for (auto& receiver : m_receivers)
+    {
+        receiver->Stop();
+        m_closed.push_back(receiver);
+    }
     m_tcp.clear();
     m_udp.clear();
+    m_receivers.clear();
     m_state.activity = Activity::Idle;
 }
 
@@ -370,8 +531,23 @@ HomeClient::RequestSegment(uint32_t session)
     {
         return;
     }
-    const auto bytes = static_cast<uint64_t>(m_videoSegmentBytes);
-    m_tcp.front()->Push(std::max<uint64_t>(bytes, 1), [this, session]() { SegmentDone(session); });
+    auto bytes = static_cast<uint64_t>(m_videoSegmentBytes);
+    if (m_recordedVideo)
+    {
+        const auto& ladder = VideoLibrary(m_cfg.traffic.traceDir)[m_videoTitle];
+        const std::size_t rung = ChooseRung();
+        if (rung != m_videoRung)
+        {
+            m_videoRung = rung;
+            Log("video-rung", std::to_string(ladder[rung].height) + "p-" +
+                                  std::to_string(static_cast<int>(ladder[rung].bps / 1e3)) + "kbps");
+        }
+        const auto& sizes = ladder[rung].bytes;
+        bytes = static_cast<uint64_t>(sizes[m_videoSegment++ % sizes.size()] * m_cfg.loadScale);
+    }
+    m_segmentStart = Simulator::Now();
+    m_segmentBytes = std::max<uint64_t>(bytes, 1);
+    m_tcp.front()->Push(m_segmentBytes, [this, session]() { SegmentDone(session); });
 }
 
 /**
@@ -387,6 +563,15 @@ HomeClient::SegmentDone(uint32_t session)
         return;
     }
     const Time now = Simulator::Now();
+    if (m_recordedVideo)
+    {
+        const double seconds = std::max(1e-6, (now - m_segmentStart).GetSeconds());
+        m_throughputBps.push_back(m_segmentBytes * 8.0 / seconds);
+        if (m_throughputBps.size() > 3)
+        {
+            m_throughputBps.pop_front();
+        }
+    }
     if (m_videoPlaying)
     {
         m_videoBufferS = std::max(0.0, m_videoBufferS - (now - m_videoClock).GetSeconds());
@@ -398,9 +583,141 @@ HomeClient::SegmentDone(uint32_t session)
     m_sessionEvent = Simulator::Schedule(Seconds(wait), &HomeClient::RequestSegment, this, session);
 }
 
-/** Open a TCP sender: server-to-client for downlink, client-to-server for uplink. */
+/**
+ * One page of multi-connection browsing. Same-site navigations (reuseProb) may reuse the
+ * connections still open from earlier pages; other connections stay open until their idle
+ * timeout, as a browser keeps sockets to sites it has left. The HTML loads first, then the
+ * sub-resources: the rest of the page weight split over a lognormal number of connections with
+ * exponential shares (a few large objects, many small ones), each starting after a uniform delay
+ * up to staggerS. The next page follows an exponential think time after the last fetch.
+ */
+void
+HomeClient::RequestBrowsePage(uint32_t session)
+{
+    if (session != m_session)
+    {
+        return;
+    }
+    const TrafficConfig& t = m_cfg.traffic;
+    const double kb =
+        std::min(t.webPageMaxKb, t.webPageMedianKb * std::exp(t.webPageSigma * m_normal->GetValue()));
+    const auto total = std::max<uint64_t>(2, static_cast<uint64_t>(kb * 1024.0 * m_cfg.loadScale));
+    const uint64_t html = std::clamp<uint64_t>(static_cast<uint64_t>(total * t.browseHtmlShare), 1, total - 1);
+    const double draw = t.browseConnMedian * std::exp(t.browseConnSigma * m_normal->GetValue());
+    const auto conns = static_cast<uint32_t>(std::clamp(std::lround(draw), 1L, static_cast<long>(t.browseConnMax)));
+    const bool sameSite = m_uniform->GetValue() < t.browseReuseProb;
+
+    std::vector<double> share(conns);
+    for (double& w : share)
+    {
+        w = m_exp->GetValue(1.0, 0);
+    }
+    const double sum = std::accumulate(share.begin(), share.end(), 0.0);
+    std::vector<uint64_t> bytes(conns);
+    std::vector<double> delay(conns, 0.0);
+    for (uint32_t i = 0; i < conns; ++i)
+    {
+        bytes[i] = std::max<uint64_t>(1, static_cast<uint64_t>((total - html) * share[i] / sum));
+        delay[i] = i == 0 ? 0.0 : m_uniform->GetValue(0.0, t.browseStaggerS);
+    }
+    auto pageDone = [this, session]() {
+        if (session != m_session || --m_pageOutstanding > 0)
+        {
+            return;
+        }
+        const double think = m_exp->GetValue(m_cfg.traffic.webThinkMeanS, 0);
+        m_sessionEvent = Simulator::Schedule(Seconds(think), &HomeClient::RequestBrowsePage, this, session);
+    };
+    m_pageOutstanding = 1;
+    BrowseFetch(session, html, sameSite, [this, session, sameSite, bytes, delay, pageDone]() {
+        m_pageOutstanding += bytes.size();
+        for (std::size_t i = 0; i < bytes.size(); ++i)
+        {
+            Simulator::Schedule(Seconds(delay[i]), [this, session, sameSite, n = bytes[i], pageDone]() {
+                if (session == m_session)
+                {
+                    BrowseFetch(session, n, sameSite, pageDone);
+                }
+            });
+        }
+        pageDone(); // the HTML itself
+    });
+}
+
+void
+HomeClient::BrowseFetch(uint32_t session, uint64_t bytes, bool reuse, std::function<void()> then)
+{
+    uint32_t id = 0;
+    bool found = false;
+    if (reuse)
+    {
+        for (auto& [key, conn] : m_browse)
+        {
+            if (!conn.busy)
+            {
+                conn.idleClose.Cancel();
+                id = key;
+                found = true;
+                break;
+            }
+        }
+    }
+    if (!found)
+    {
+        id = ++m_browseIds;
+        m_browse[id].tcp = NewTcp(true);
+    }
+    BrowseConn& conn = m_browse[id];
+    conn.busy = true;
+    conn.tcp->Push(bytes, [this, session, id, then]() {
+        if (session != m_session)
+        {
+            return;
+        }
+        if (const auto it = m_browse.find(id); it != m_browse.end())
+        {
+            it->second.busy = false;
+            it->second.idleClose = Simulator::Schedule(Seconds(m_cfg.traffic.browseIdleS),
+                                                       &HomeClient::CloseBrowseConn,
+                                                       this,
+                                                       id);
+        }
+        then();
+    });
+}
+
+void
+HomeClient::CloseBrowseConn(uint32_t id)
+{
+    const auto it = m_browse.find(id);
+    if (it == m_browse.end() || it->second.busy)
+    {
+        return;
+    }
+    it->second.tcp->Stop();
+    m_closed.push_back(it->second.tcp);
+    m_browse.erase(it);
+}
+
+/** A small uplink analytics beacon on the session's long-lived connection. */
+void
+HomeClient::BrowseBeacon(uint32_t session)
+{
+    if (session != m_session || !m_beacon)
+    {
+        return;
+    }
+    const TrafficConfig& t = m_cfg.traffic;
+    m_beacon->Push(std::max<uint64_t>(1, static_cast<uint64_t>(t.browseBeaconBytes * m_cfg.loadScale)), []() {});
+    m_beaconEvent = Simulator::Schedule(Seconds(m_exp->GetValue(t.browseBeaconMeanS, 0)),
+                                        &HomeClient::BrowseBeacon,
+                                        this,
+                                        session);
+}
+
+/** A TCP sender: server-to-client for downlink, client-to-server for uplink. */
 Ptr<TcpObjectSource>
-HomeClient::OpenTcp(bool downlink)
+HomeClient::NewTcp(bool downlink)
 {
     auto tcp = CreateObject<TcpObjectSource>();
     const auto peer = downlink ? m_ep.staAddr : m_ep.serverAddr;
@@ -408,11 +725,19 @@ HomeClient::OpenTcp(bool downlink)
                InetSocketAddress(peer, kTcpSinkPort),
                downlink ? &m_state.offeredDl : &m_state.offeredUl,
                &m_state.tcpRetransmissions);
+    return tcp;
+}
+
+/** Open a TCP sender for the current activity; EndActivity closes it. */
+Ptr<TcpObjectSource>
+HomeClient::OpenTcp(bool downlink)
+{
+    auto tcp = NewTcp(downlink);
     m_tcp.push_back(tcp);
     return tcp;
 }
 
-void
+Ptr<UdpFrameSource>
 HomeClient::OpenUdp(bool downlink, const UdpFrameSource::Shape& shape)
 {
     auto udp = CreateObject<UdpFrameSource>();
@@ -420,8 +745,40 @@ HomeClient::OpenUdp(bool downlink, const UdpFrameSource::Shape& shape)
     udp->Start(downlink ? m_ep.server : m_ep.sta,
                InetSocketAddress(peer, kUdpSinkPort),
                shape,
-               downlink ? &m_state.offeredDl : &m_state.offeredUl);
+               downlink ? &m_state.offeredDl : &m_state.offeredUl,
+               NextUdpStream());
     m_udp.push_back(udp);
+    return udp;
+}
+
+void
+HomeClient::OpenCall(bool downlink, const UdpFrameSource::Shape& shape)
+{
+    const TrafficConfig& t = m_cfg.traffic;
+    if (!t.callAdaptive)
+    {
+        OpenUdp(downlink, shape);
+        return;
+    }
+    auto receiver = CreateObject<FlowReceiver>();
+    const uint16_t port = receiver->Start(downlink ? m_ep.sta : m_ep.server);
+    auto udp = CreateObject<UdpFrameSource>();
+    udp->Start(downlink ? m_ep.server : m_ep.sta,
+               InetSocketAddress(downlink ? m_ep.staAddr : m_ep.serverAddr, port),
+               shape,
+               downlink ? &m_state.offeredDl : &m_state.offeredUl,
+               NextUdpStream());
+    udp->EnableAdaptation(receiver, t.callReportS, t.callMinScale);
+    m_udp.push_back(udp);
+    m_receivers.push_back(receiver);
+}
+
+/** Client streams are 10000 + 10c (three used); UDP sources use a disjoint block above
+ * 10^8: stream * 10000 + 3k for the k-th source, room for 3333 sources per client. */
+int64_t
+HomeClient::NextUdpStream()
+{
+    return m_stream * 10000 + 3 * static_cast<int64_t>(m_udpSources++);
 }
 
 /** Fixed-rate video frames with lognormal size variation. */
@@ -433,6 +790,62 @@ HomeClient::Frames(double rateMbps, double fps, double sigma) const
     shape.frameBytes = rateMbps * 1e6 / 8.0 / fps;
     shape.sigma = sigma;
     return shape;
+}
+
+/**
+ * Highest rung the device shows whose declared bitrate is at most abrSafety times the harmonic
+ * mean of the last three segment throughputs (dash.js-style rate rule); the lowest rung if none.
+ */
+std::size_t
+HomeClient::ChooseRung() const
+{
+    const auto& ladder = VideoLibrary(m_cfg.traffic.traceDir)[m_videoTitle];
+    double estimate = m_cfg.traffic.videoStartMbps * 1e6;
+    if (!m_throughputBps.empty())
+    {
+        double inverse = 0.0;
+        for (const double x : m_throughputBps)
+        {
+            inverse += 1.0 / x;
+        }
+        estimate = m_throughputBps.size() / inverse;
+    }
+    const uint32_t maxHeight = m_cfg.devices[static_cast<std::size_t>(m_type)].maxVideoHeight;
+    std::size_t best = 0;
+    for (std::size_t r = 0; r < ladder.size(); ++r)
+    {
+        if (ladder[r].height <= maxHeight && ladder[r].bps <= m_cfg.traffic.videoAbrSafety * estimate)
+        {
+            best = r;
+        }
+    }
+    return best;
+}
+
+UdpFrameSource::Shape
+HomeClient::Replay(const std::string& name) const
+{
+    UdpFrameSource::Shape shape;
+    shape.trace = LoadTrace(m_cfg.traffic.traceDir + "/" + name + ".csv");
+    shape.traceRate = m_cfg.loadScale;
+    return shape;
+}
+
+std::string
+HomeClient::Pick(const std::string& list)
+{
+    std::vector<std::string> names;
+    std::stringstream in(list);
+    for (std::string name; std::getline(in, name, ',');)
+    {
+        if (!name.empty())
+        {
+            names.push_back(name);
+        }
+    }
+    NS_ABORT_MSG_IF(names.empty(), "empty trace list");
+    return names[std::min<std::size_t>(names.size() - 1,
+                                       static_cast<std::size_t>(m_uniform->GetValue() * names.size()))];
 }
 
 void

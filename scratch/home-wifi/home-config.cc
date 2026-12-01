@@ -4,6 +4,7 @@
 
 #include "ns3/abort.h"
 
+#include <algorithm>
 #include <cctype>
 #include <filesystem>
 #include <numeric>
@@ -19,7 +20,7 @@ namespace
 constexpr std::array<const char*, kDeviceCount> kDeviceNames{"phone", "laptop", "tv", "console",
                                                               "camera"};
 constexpr std::array<const char*, kActivityCount> kActivityNames{
-    "idle", "web", "video", "call", "gaming", "download", "upload", "camera"};
+    "idle", "web", "video", "call", "gaming", "download", "upload", "camera", "browse"};
 
 /** Applies optional JSON values onto a config and remembers every key it understands, so a
  * misspelled key aborts instead of silently keeping a default.
@@ -123,14 +124,17 @@ ActivityToString(Activity activity)
 /** Default device profiles: relative activity weights, churn and walking behavior. */
 HomeConfig::HomeConfig()
 {
-    //                  idle web video call gaming download upload camera
-    devices[0].weights = {4.0, 3.0, 2.0, 1.0, 0.5, 0.3, 0.3, 0.0}; // phone
-    devices[1].weights = {3.0, 3.0, 1.5, 1.5, 0.0, 1.0, 0.7, 0.0}; // laptop
-    devices[2].weights = {2.0, 0.0, 3.0, 0.0, 0.0, 0.0, 0.0, 0.0}; // tv
-    devices[3].weights = {3.0, 0.0, 0.5, 0.0, 3.0, 1.0, 0.0, 0.0}; // console
-    devices[4].weights = {0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0}; // camera
+    //                  idle web video call gaming download upload camera browse
+    devices[0].weights = {4.0, 3.0, 2.0, 1.0, 0.5, 0.3, 0.3, 0.0, 2.0}; // phone
+    devices[1].weights = {3.0, 3.0, 1.5, 1.5, 0.0, 1.0, 0.7, 0.0, 2.0}; // laptop
+    devices[2].weights = {2.0, 0.0, 3.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0}; // tv
+    devices[3].weights = {3.0, 0.0, 0.5, 0.0, 3.0, 1.0, 0.0, 0.0, 0.0}; // console
+    devices[4].weights = {0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0}; // camera
     devices[0].churn = devices[1].churn = true;
     devices[0].mobile = devices[1].mobile = true;
+    devices[0].maxVideoHeight = 1080; // phone
+    devices[1].maxVideoHeight = 1440; // laptop
+    devices[4].dualBand = false;      // camera: 2.4 GHz only
 }
 
 /** Overlay every documented JSON key onto the defaults and validate the combination. */
@@ -153,6 +157,9 @@ LoadHomeConfig(const std::string& path)
     in.String("wifi.rateManager", cfg.rateManager);
     in.Double("wifi.apTxPowerDbm", cfg.apTxPowerDbm);
     in.Double("wifi.staTxPowerDbm", cfg.staTxPowerDbm);
+    in.String("wifi.ofdma", cfg.ofdma);
+    in.Bool("wifi.dualBand", cfg.dualBand);
+    in.Double("wifi.steerRssiDbm", cfg.steerRssiDbm);
 
     in.Double("channel.pathLossExponent", cfg.pathLossExponent);
     in.Double("channel.referenceLossDb", cfg.referenceLossDb);
@@ -179,6 +186,8 @@ LoadHomeConfig(const std::string& path)
         in.Double("clients.deviceMix." + device, cfg.deviceMix[d]);
         in.Bool("devices." + device + ".churn", cfg.devices[d].churn);
         in.Bool("devices." + device + ".mobile", cfg.devices[d].mobile);
+        in.Uint("devices." + device + ".maxVideoHeight", cfg.devices[d].maxVideoHeight);
+        in.Bool("devices." + device + ".dualBand", cfg.devices[d].dualBand);
         for (std::size_t a = 0; a < kActivityCount; ++a)
         {
             in.Double("devices." + device + "." + kActivityNames[a], cfg.devices[d].weights[a]);
@@ -194,6 +203,15 @@ LoadHomeConfig(const std::string& path)
     in.Double("traffic.web.pageSigma", t.webPageSigma);
     in.Double("traffic.web.pageMaxKb", t.webPageMaxKb);
     in.Double("traffic.web.thinkMeanS", t.webThinkMeanS);
+    in.Double("traffic.browse.connMedian", t.browseConnMedian);
+    in.Double("traffic.browse.connSigma", t.browseConnSigma);
+    in.Uint("traffic.browse.connMax", t.browseConnMax);
+    in.Double("traffic.browse.htmlShare", t.browseHtmlShare);
+    in.Double("traffic.browse.staggerS", t.browseStaggerS);
+    in.Double("traffic.browse.reuseProb", t.browseReuseProb);
+    in.Double("traffic.browse.idleS", t.browseIdleS);
+    in.Double("traffic.browse.beaconMeanS", t.browseBeaconMeanS);
+    in.Uint("traffic.browse.beaconBytes", t.browseBeaconBytes);
     in.Double("traffic.video.minMbps", t.videoMinMbps);
     in.Double("traffic.video.maxMbps", t.videoMaxMbps);
     in.Double("traffic.video.segmentS", t.videoSegmentS);
@@ -201,12 +219,22 @@ LoadHomeConfig(const std::string& path)
     in.Double("traffic.call.rateMbps", t.callRateMbps);
     in.Double("traffic.call.fps", t.callFps);
     in.Double("traffic.gaming.hz", t.gamingHz);
+    in.Double("traffic.gaming.ulHz", t.gamingUlHz);
     in.Uint("traffic.gaming.dlBytes", t.gamingDlBytes);
     in.Uint("traffic.gaming.ulBytes", t.gamingUlBytes);
     in.Double("traffic.camera.rateMbps", t.cameraRateMbps);
     in.Double("traffic.camera.fps", t.cameraFps);
     in.Double("traffic.keepalive.meanS", t.keepaliveMeanS);
     in.Uint("traffic.keepalive.bytes", t.keepaliveBytes);
+    in.String("traffic.traceDir", t.traceDir);
+    in.String("traffic.call.apps", t.callApps);
+    in.String("traffic.camera.traces", t.cameraTraces);
+    in.Double("traffic.video.abrSafety", t.videoAbrSafety);
+    in.Double("traffic.video.startMbps", t.videoStartMbps);
+    in.Bool("traffic.call.adaptive", t.callAdaptive);
+    in.Double("traffic.call.reportS", t.callReportS);
+    in.Double("traffic.call.minScale", t.callMinScale);
+    in.Bool("traffic.camera.tcp", t.cameraTcp);
 
     in.Bool("churn.enabled", cfg.churnEnabled);
     in.Double("churn.meanPresentS", cfg.meanPresentS);
@@ -225,6 +253,7 @@ LoadHomeConfig(const std::string& path)
     in.Double("interference.neighborDistanceM", cfg.neighborDistanceM);
     in.Double("interference.neighborWallLossDb", cfg.neighborWallLossDb);
     in.Double("interference.neighborRateMbps", cfg.neighborRateMbps);
+    in.Double("interference.neighborApTxPowerDbm", cfg.neighborApTxPowerDbm);
     in.Double("interference.neighborMeanOnS", cfg.neighborMeanOnS);
     in.Double("interference.neighborMeanOffS", cfg.neighborMeanOffS);
     in.Bool("interference.waveform.enabled", cfg.waveformEnabled);
@@ -260,6 +289,13 @@ LoadHomeConfig(const std::string& path)
                     "wifi.phyModel must be spectrum or yans");
     NS_ABORT_MSG_IF(cfg.waveformEnabled && cfg.phyModel != "spectrum",
                     "interference.waveform requires wifi.phyModel spectrum");
+    NS_ABORT_MSG_IF(cfg.ofdma != "off" && cfg.ofdma != "dl" && cfg.ofdma != "dl-ul",
+                    "wifi.ofdma must be off, dl or dl-ul");
+    NS_ABORT_MSG_IF(cfg.ofdma != "off" && cfg.standard != "80211ax", "wifi.ofdma requires 80211ax");
+    // A Yans PHY cannot receive HE MU PPDUs: clients lose the AP as soon as DL OFDMA starts.
+    NS_ABORT_MSG_IF(cfg.ofdma != "off" && cfg.phyModel != "spectrum", "wifi.ofdma requires wifi.phyModel spectrum");
+    NS_ABORT_MSG_IF(cfg.dualBand && cfg.band != "5GHz", "wifi.dualBand adds a 2.4 GHz radio to a 5GHz AP");
+    NS_ABORT_MSG_IF(cfg.dualBand && cfg.phyModel != "spectrum", "wifi.dualBand requires wifi.phyModel spectrum");
 
     RequirePositive(cfg.pathLossExponent, "channel.pathLossExponent");
     NS_ABORT_MSG_IF(cfg.wallLossDb < 0 || cfg.shadowingSigmaDb < 0 || cfg.blockageDepthDb < 0 ||
@@ -301,6 +337,15 @@ LoadHomeConfig(const std::string& path)
     NS_ABORT_MSG_IF(t.webPageSigma < 0, "traffic.web.pageSigma must be >= 0");
     NS_ABORT_MSG_IF(t.webPageMaxKb < t.webPageMedianKb, "traffic.web.pageMaxKb must be >= median");
     RequirePositive(t.webThinkMeanS, "traffic.web.thinkMeanS");
+    NS_ABORT_MSG_IF(!(t.browseConnMedian >= 1.0), "traffic.browse.connMedian must be >= 1");
+    NS_ABORT_MSG_IF(t.browseConnSigma < 0, "traffic.browse.connSigma must be >= 0");
+    NS_ABORT_MSG_IF(t.browseConnMax < 1, "traffic.browse.connMax must be >= 1");
+    NS_ABORT_MSG_IF(!(t.browseHtmlShare > 0 && t.browseHtmlShare < 1), "traffic.browse.htmlShare must be in (0, 1)");
+    NS_ABORT_MSG_IF(t.browseStaggerS < 0, "traffic.browse.staggerS must be >= 0");
+    NS_ABORT_MSG_IF(t.browseReuseProb < 0 || t.browseReuseProb > 1, "traffic.browse.reuseProb must be in [0, 1]");
+    RequirePositive(t.browseIdleS, "traffic.browse.idleS");
+    RequirePositive(t.browseBeaconMeanS, "traffic.browse.beaconMeanS");
+    NS_ABORT_MSG_IF(t.browseBeaconBytes == 0, "traffic.browse.beaconBytes must be > 0");
     RequirePositive(t.videoMinMbps, "traffic.video.minMbps");
     NS_ABORT_MSG_IF(t.videoMaxMbps < t.videoMinMbps, "traffic.video.maxMbps must be >= minMbps");
     RequirePositive(t.videoSegmentS, "traffic.video.segmentS");
@@ -308,6 +353,11 @@ LoadHomeConfig(const std::string& path)
     RequirePositive(t.callRateMbps, "traffic.call.rateMbps");
     RequirePositive(t.callFps, "traffic.call.fps");
     RequirePositive(t.gamingHz, "traffic.gaming.hz");
+    RequirePositive(t.gamingUlHz, "traffic.gaming.ulHz");
+    RequirePositive(t.videoAbrSafety, "traffic.video.abrSafety");
+    RequirePositive(t.videoStartMbps, "traffic.video.startMbps");
+    RequirePositive(t.callReportS, "traffic.call.reportS");
+    NS_ABORT_MSG_IF(t.callMinScale <= 0 || t.callMinScale > 1, "traffic.call.minScale must be in (0, 1]");
     NS_ABORT_MSG_IF(t.gamingDlBytes == 0 || t.gamingUlBytes == 0, "traffic.gaming sizes must be > 0");
     RequirePositive(t.cameraRateMbps, "traffic.camera.rateMbps");
     RequirePositive(t.cameraFps, "traffic.camera.fps");

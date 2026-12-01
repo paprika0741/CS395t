@@ -26,6 +26,14 @@ OnOffProcess::GetTypeId()
     return tid;
 }
 
+/** Process streams are 30000 + 10b; their sources use stream * 10000 + 3k (disjoint from
+ * the client blocks above 10^8 because 30000 * 10000 > 10120 * 10000 + 10^4). */
+int64_t
+OnOffProcess::NextSourceStream()
+{
+    return m_stream * 10000 + 3 * static_cast<int64_t>(m_sources++);
+}
+
 /** Draw the initial state from the stationary ON probability; exponential holding times are
  * memoryless, so the first residual time has the same distribution.
  */
@@ -40,6 +48,7 @@ OnOffProcess::StartProcess(double meanOnS,
     m_meanOffS = meanOffS;
     m_events = events;
     m_name = name;
+    m_stream = stream;
     m_exp = CreateObject<ExponentialRandomVariable>();
     m_exp->SetStream(stream);
     auto uniform = CreateObject<UniformRandomVariable>();
@@ -102,7 +111,8 @@ NeighborLoad::SwitchOn()
     for (const auto& station : m_stations)
     {
         auto source = CreateObject<UdpFrameSource>();
-        source->Start(m_ap, InetSocketAddress(station, kUdpSinkPort), shape, &m_offered);
+        source->Start(m_ap, InetSocketAddress(station, kUdpSinkPort), shape, &m_offered,
+                      NextSourceStream());
         m_sources.push_back(source);
     }
 }

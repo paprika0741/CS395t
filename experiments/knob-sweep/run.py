@@ -10,6 +10,17 @@ from run_campaign import execute
 from plot import analyze
 
 
+def canonical(value):
+    """Integral floats as ints, so a level equal to the reference deduplicates."""
+    if isinstance(value, dict):
+        return {k: canonical(v) for k, v in value.items()}
+    if isinstance(value, list):
+        return [canonical(v) for v in value]
+    if isinstance(value, float) and value.is_integer():
+        return int(value)
+    return value
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument('--out-dir', type=Path, default=ROOT/'results/home-wifi/knob-sweep')
@@ -54,7 +65,7 @@ def main():
         for group in groups:
             for level in group['levels']:
                 cfg = level.pop('config')
-                signature = json.dumps(cfg, sort_keys=True)
+                signature = json.dumps(canonical(cfg), sort_keys=True)  # 1 and 1.0 are one config
                 if signature not in configs:
                     cid = f'c{len(configs):03d}'
                     configs[signature] = cid

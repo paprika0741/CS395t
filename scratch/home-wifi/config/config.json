@@ -13,7 +13,10 @@
     "phyModel": "spectrum",
     "rateManager": "ns3::MinstrelHtWifiManager",
     "apTxPowerDbm": 20,
-    "staTxPowerDbm": 15
+    "staTxPowerDbm": 15,
+    "ofdma": "dl",
+    "dualBand": true,
+    "steerRssiDbm": -70
   },
   "channel": {
     "pathLossExponent": 3.0,
@@ -80,5 +83,17 @@
   },
   "output": {
     "prefix": "home-wifi"
+  },
+  "traffic": {
+    "traceDir": "scratch/home-wifi/traces",
+    "call": {
+      "adaptive": true,
+      "reportS": 1.0,
+      "minScale": 0.1
+    },
+    "camera": {
+      "traces": "tplink,netatmo,dropcam",
+      "tcp": true
+    }
   }
 }

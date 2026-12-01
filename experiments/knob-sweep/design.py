@@ -22,6 +22,13 @@ def sweeps(settings):
         'mobility.enabled': {'train': [False, True]},
         'churn.enabled': {'train': [False, True]},
         'wan.delayMs': {'train': [2, 10, 30]},
+        # Realism options of the scenario (on by default): OFDMA, the dual-band AP and its steering
+        # threshold, closed-loop calls and TCP camera uploads.
+        'wifi.ofdma': {'train': ['off', 'dl', 'dl-ul']},
+        'wifi.dualBand': {'train': [False, True]},
+        'wifi.steerRssiDbm': {'train': [-80, -70, -60]},
+        'traffic.call.adaptive': {'train': [False, True]},
+        'traffic.camera.tcp': {'train': [False, True]},
     })
     groups = []
     for key, spec in specs.items():

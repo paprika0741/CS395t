@@ -546,3 +546,290 @@ index b7d1f0e..ebaaec5 100644
      double m_meanVehicleO2iLoss; //!< normal cars (9dB), cars with metal coated glass panels (20dB)
      Ptr<NormalRandomVariable> m_normRandomVariable; //!< normal random variable
  
+diff --git a/src/wifi/model/he/rr-multi-user-scheduler.cc b/src/wifi/model/he/rr-multi-user-scheduler.cc
+index a36536c..802e83e 100644
+--- a/src/wifi/model/he/rr-multi-user-scheduler.cc
++++ b/src/wifi/model/he/rr-multi-user-scheduler.cc
+@@ -690,6 +690,17 @@ RrMultiUserScheduler::NotifyStationAssociated(uint16_t aid, Mac48Address address
+     auto mldOrLinkAddress = m_apMac->GetMldOrLinkAddressByAid(aid);
+     NS_ASSERT_MSG(mldOrLinkAddress, "AID " << aid << " not found");
+ 
++    // A station that associates again (with a new AID) before the AP noticed it leaving keeps a
++    // stale entry under its old AID, which a DL MU PPDU would then address: drop it first.
++    auto stale = [&](const MasterInfo& info) {
++        return info.address == *mldOrLinkAddress && info.aid != aid;
++    };
++    for (auto& staList : m_staListDl)
++    {
++        staList.second.remove_if(stale);
++    }
++    m_staListUl.remove_if(stale);
++
+     for (auto& staList : m_staListDl)
+     {
+         // if this is not the first STA of a non-AP MLD to be notified, an entry
+diff --git a/src/wifi/model/interference-helper.cc b/src/wifi/model/interference-helper.cc
+index 056a74e..06fb142 100644
+--- a/src/wifi/model/interference-helper.cc
++++ b/src/wifi/model/interference-helper.cc
+@@ -814,6 +814,13 @@ InterferenceHelper::NotifyRxStart(const FrequencyRange& freqRange)
+     m_rxing[freqRange] = true;
+ }
+ 
++bool
++InterferenceHelper::IsRxing(const FrequencyRange& freqRange) const
++{
++    const auto it = m_rxing.find(freqRange);
++    return it != m_rxing.end() && it->second;
++}
++
+ void
+ InterferenceHelper::NotifyRxEnd(Time endTime, const FrequencyRange& freqRange)
+ {
+diff --git a/src/wifi/model/interference-helper.h b/src/wifi/model/interference-helper.h
+index eeb3f88..cd9b3d0 100644
+--- a/src/wifi/model/interference-helper.h
++++ b/src/wifi/model/interference-helper.h
+@@ -292,6 +292,25 @@ class InterferenceHelper : public Object
+      * @param freqRange the frequency range in which the received signal event was detected
+      */
+     void NotifyRxEnd(Time endTime, const FrequencyRange& freqRange);
++    /**
++     * \param freqRange the frequency range
++     * \return whether a reception is recorded as ongoing on the range (local addition)
++     */
++    bool IsRxing(const FrequencyRange& freqRange) const;
++
++    /**
++     * \return the number of recorded power changes over all bands (local addition, for
++     * diagnostics)
++     */
++    std::size_t GetNiChangeCount() const
++    {
++        std::size_t n = 0;
++        for (const auto& [band, changes] : m_niChanges)
++        {
++            n += changes.size();
++        }
++        return n;
++    }
+ 
+     /**
+      * Update event to scale its received power (W) per band.
+diff --git a/src/wifi/model/phy-entity.cc b/src/wifi/model/phy-entity.cc
+index 224fdb0..29a5e77 100644
+--- a/src/wifi/model/phy-entity.cc
++++ b/src/wifi/model/phy-entity.cc
+@@ -466,6 +466,14 @@ PhyEntity::StartReceivePreamble(Ptr<const WifiPpdu> ppdu,
+         NS_LOG_DEBUG("Drop packet because already in Tx");
+         DropPreambleEvent(ppdu, TXING, endRx);
+         break;
++    case WifiPhyState::IDLE:
++        // Local fix: the state is derived from timestamps, so when a PHY header field of the
++        // current PPDU ends at the same instant as its CCA-busy period, a PPDU arriving at that
++        // instant (before EndReceiveField runs) sees IDLE although m_currentEvent is being
++        // received. Starting a second preamble detection then puts two receptions in flight
++        // (SwitchToRx while in RX, or an erase of a missing m_currentPreambleEvents entry).
++        // Handle it exactly like CCA_BUSY.
++        [[fallthrough]];
+     case WifiPhyState::CCA_BUSY:
+         if (m_wifiPhy->m_currentEvent)
+         {
+@@ -489,10 +497,6 @@ PhyEntity::StartReceivePreamble(Ptr<const WifiPpdu> ppdu,
+             StartPreambleDetectionPeriod(event);
+         }
+         break;
+-    case WifiPhyState::IDLE:
+-        NS_ASSERT(!m_wifiPhy->m_currentEvent);
+-        StartPreambleDetectionPeriod(event);
+-        break;
+     case WifiPhyState::SLEEP:
+         NS_LOG_DEBUG("Drop packet because in sleep mode");
+         DropPreambleEvent(ppdu, SLEEPING, endRx);
+@@ -1065,7 +1069,10 @@ PhyEntity::EndPreambleDetectionPeriod(Ptr<Event> event)
+ 
+         auto it = m_wifiPhy->m_currentPreambleEvents.find(
+             {event->GetPpdu()->GetUid(), event->GetPpdu()->GetPreamble()});
+-        m_wifiPhy->m_currentPreambleEvents.erase(it);
++        if (it != m_wifiPhy->m_currentPreambleEvents.end()) // local fix: never erase end()
++        {
++            m_wifiPhy->m_currentPreambleEvents.erase(it);
++        }
+         // This is needed to cleanup the m_firstPowerPerBand so that the first power corresponds to
+         // the power at the start of the PPDU
+         m_wifiPhy->m_interference->NotifyRxEnd(maxEvent->GetStartTime(),
+diff --git a/src/wifi/model/wifi-phy.cc b/src/wifi/model/wifi-phy.cc
+index a266936..5262796 100644
+--- a/src/wifi/model/wifi-phy.cc
++++ b/src/wifi/model/wifi-phy.cc
+@@ -1978,12 +1978,63 @@ WifiPhy::Reset()
+     m_endTxEvent.Cancel();
+ }
+ 
++std::string
++WifiPhy::GetRxDebugState() const
++{
++    std::string s = "curEvent=" + std::to_string(m_currentEvent != nullptr) +
++                    " preambleEvents=" + std::to_string(m_currentPreambleEvents.size()) +
++                    " endPhyRxPending=" + std::to_string(m_endPhyRxEvent.IsPending()) +
++                    " preambleDetEnd=" + std::to_string(GetTimeToPreambleDetectionEnd().has_value()) +
++                    " staleCleanups=" + std::to_string(m_staleRxCleanups);
++    for (const auto& [key, ev] : m_currentPreambleEvents)
++    {
++        s += " [uid=" + std::to_string(key.first) + " start=" +
++             std::to_string(ev->GetStartTime().GetSeconds()) + " end=" +
++             std::to_string(ev->GetEndTime().GetSeconds()) + "]";
++    }
++    return s;
++}
++
+ void
+ WifiPhy::StartReceivePreamble(Ptr<const WifiPpdu> ppdu,
+                               RxPowerWattPerChannelBand& rxPowersW,
+                               Time rxDuration)
+ {
+     NS_LOG_FUNCTION(this << ppdu << rxDuration);
++    // local fix: some reception paths cancel their events without clearing the current
++    // event, its preamble entry or the receiving mark of the interference helper. While
++    // marked, the helper never prunes old power changes, so memory grows with every PPDU
++    // (about 1000 entries per PPDU on an 80 MHz HE channel). No reception outlasts its PPDU:
++    // when nothing is scheduled, drop what already ended and clear the mark.
++    if (m_interference && !m_endPhyRxEvent.IsPending() && !GetTimeToPreambleDetectionEnd())
++    {
++        const Time now = Simulator::Now();
++        bool stale = false;
++        if (m_currentEvent && m_currentEvent->GetEndTime() < now)
++        {
++            m_currentEvent = nullptr;
++            stale = true;
++        }
++        for (auto it = m_currentPreambleEvents.begin(); it != m_currentPreambleEvents.end();)
++        {
++            if (it->second->GetEndTime() < now)
++            {
++                it = m_currentPreambleEvents.erase(it);
++                stale = true;
++            }
++            else
++            {
++                ++it;
++            }
++        }
++        if (!m_currentEvent && m_currentPreambleEvents.empty() &&
++            m_interference->IsRxing(GetCurrentFrequencyRange()))
++        {
++            m_interference->NotifyRxEnd(now, GetCurrentFrequencyRange());
++            stale = true;
++        }
++        m_staleRxCleanups += stale ? 1 : 0;
++    }
+     WifiModulationClass modulation = ppdu->GetModulation();
+     NS_ASSERT(m_maxModClassSupported != WIFI_MOD_CLASS_UNKNOWN);
+     if (auto it = m_phyEntities.find(modulation);
+diff --git a/src/wifi/model/wifi-phy.h b/src/wifi/model/wifi-phy.h
+index 83b264d..7c8912a 100644
+--- a/src/wifi/model/wifi-phy.h
++++ b/src/wifi/model/wifi-phy.h
+@@ -85,6 +85,19 @@ class WIFI_EXPORT WifiPhy : public Object
+      */
+     Ptr<WifiPhyStateHelper> GetState() const;
+ 
++    /**
++     * \return the interference helper (local addition, for diagnostics)
++     */
++    Ptr<InterferenceHelper> GetInterferenceHelper() const
++    {
++        return m_interference;
++    }
++
++    /**
++     * \return reception bookkeeping, for diagnostics (local addition)
++     */
++    std::string GetRxDebugState() const;
++
+     /**
+      * @param callback the callback to invoke
+      *        upon successful packet reception.
+@@ -1390,6 +1403,7 @@ class WIFI_EXPORT WifiPhy : public Object
+ 
+     Ptr<InterferenceHelper>
+         m_interference; //!< Pointer to a helper responsible for interference computations
++    uint64_t m_staleRxCleanups{0}; //!< stale receptions cleared (local fix, diagnostics)
+ 
+     Ptr<UniformRandomVariable> m_random; //!< Provides uniform random variables.
+     Ptr<WifiPhyStateHelper> m_state;     //!< Pointer to WifiPhyStateHelper
+diff --git a/src/wifi/model/wifi-remote-station-manager.cc b/src/wifi/model/wifi-remote-station-manager.cc
+index 3791ee1..4deec8c 100644
+--- a/src/wifi/model/wifi-remote-station-manager.cc
++++ b/src/wifi/model/wifi-remote-station-manager.cc
+@@ -540,6 +540,20 @@ WifiRemoteStationManager::GetAssociationId(Mac48Address remoteAddress) const
+     return SU_STA_ID;
+ }
+ 
++uint16_t
++WifiRemoteStationManager::GetResponseStaId(Mac48Address address, const WifiTxVector& txVector) const
++{
++    uint16_t staId = GetStaId(address, txVector);
++    // A station that has just left (its AP still lists it) can receive its RU of a DL MU PPDU
++    // while no longer associated, so it has no STA-ID: answer at the rate of a listed user.
++    if (txVector.IsMu() && !txVector.GetHeMuUserInfoMap().contains(staId) &&
++        !txVector.GetHeMuUserInfoMap().empty())
++    {
++        staId = txVector.GetHeMuUserInfoMap().begin()->first;
++    }
++    return staId;
++}
++
+ uint16_t
+ WifiRemoteStationManager::GetStaId(Mac48Address address, const WifiTxVector& txVector) const
+ {
+@@ -814,7 +828,7 @@ WifiTxVector
+ WifiRemoteStationManager::GetAckTxVector(Mac48Address to, const WifiTxVector& dataTxVector) const
+ {
+     NS_ASSERT(!to.IsGroup());
+-    WifiMode ackMode = GetControlAnswerMode(dataTxVector.GetMode(GetStaId(to, dataTxVector)));
++    WifiMode ackMode = GetControlAnswerMode(dataTxVector.GetMode(GetResponseStaId(to, dataTxVector)));
+     WifiTxVector v;
+     v.SetMode(ackMode);
+     v.SetPreambleType(
+@@ -834,7 +848,7 @@ WifiRemoteStationManager::GetBlockAckTxVector(Mac48Address to,
+                                               const WifiTxVector& dataTxVector) const
+ {
+     NS_ASSERT(!to.IsGroup());
+-    WifiMode blockAckMode = GetControlAnswerMode(dataTxVector.GetMode(GetStaId(to, dataTxVector)));
++    WifiMode blockAckMode = GetControlAnswerMode(dataTxVector.GetMode(GetResponseStaId(to, dataTxVector)));
+     WifiTxVector v;
+     v.SetMode(blockAckMode);
+     v.SetPreambleType(
+@@ -1138,7 +1152,9 @@ WifiRemoteStationManager::ReportAmpduTxStatus(Mac48Address address,
+                           rxSnr,
+                           dataSnr,
+                           dataTxVector.GetChannelWidth(),
+-                          dataTxVector.GetNss(GetStaId(address, dataTxVector)));
++                          // local fix: a station that left before its Block Ack timeout has no
++                          // STA-ID; use the rate of a listed user (GetResponseStaId)
++                          dataTxVector.GetNss(GetResponseStaId(address, dataTxVector)));
+ }
+ 
+ std::list<Ptr<WifiMpdu>>
+diff --git a/src/wifi/model/wifi-remote-station-manager.h b/src/wifi/model/wifi-remote-station-manager.h
+index c574310..6b6ae5c 100644
+--- a/src/wifi/model/wifi-remote-station-manager.h
++++ b/src/wifi/model/wifi-remote-station-manager.h
+@@ -1396,6 +1396,16 @@ class WifiRemoteStationManager : public Object
+      */
+     uint16_t GetStaId(Mac48Address address, const WifiTxVector& txVector) const;
+ 
++    /**
++     * STA-ID whose mode a control response to txVector uses: GetStaId, or a listed user of an
++     * MU txVector that does not list this station.
++     *
++     * \param address the address of the station
++     * \param txVector the TXVECTOR of the PPDU being answered
++     * \return the STA-ID
++     */
++    uint16_t GetResponseStaId(Mac48Address address, const WifiTxVector& txVector) const;
++
+     /**
+      * Increment the retry count (if needed) for the given PSDU, whose transmission failed.
+      *

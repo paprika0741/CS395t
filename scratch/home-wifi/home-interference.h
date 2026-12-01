@@ -37,6 +37,8 @@ class OnOffProcess : public Object
   protected:
     virtual void SwitchOn() = 0;
     virtual void SwitchOff() = 0;
+    /** Three fresh RNG streams for a traffic source started by this process. */
+    int64_t NextSourceStream();
 
   private:
     void Toggle();
@@ -48,6 +50,8 @@ class OnOffProcess : public Object
     std::string m_name;
     Ptr<ExponentialRandomVariable> m_exp;
     EventId m_event;
+    int64_t m_stream{0};
+    uint64_t m_sources{0};
 };
 
 /** Downlink UDP load from one neighbor AP to its stations while ON. */

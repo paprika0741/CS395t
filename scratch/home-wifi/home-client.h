@@ -15,8 +15,11 @@
 #include "ns3/object.h"
 #include "ns3/random-variable-stream.h"
 
+#include <deque>
+#include <map>
 #include <optional>
 #include <ostream>
+#include <string>
 #include <vector>
 
 namespace ns3
@@ -89,10 +92,32 @@ class HomeClient : public Object
     void RequestSegment(uint32_t session);
     void SegmentDone(uint32_t session);
 
+    // Multi-connection browsing (Activity::Browse).
+    void RequestBrowsePage(uint32_t session);
+    /** Fetch bytes on one of the page's connections: an idle open one when reuse is allowed,
+     * otherwise a new one. Completion counts down the page's outstanding fetches. */
+    void BrowseFetch(uint32_t session, uint64_t bytes, bool reuse, std::function<void()> then);
+    /** Close one browsing connection after its idle timeout. */
+    void CloseBrowseConn(uint32_t id);
+    void BrowseBeacon(uint32_t session);
+
+    /** A connected TCP source not tracked as an activity session (the caller keeps it). */
+    Ptr<TcpObjectSource> NewTcp(bool downlink);
     Ptr<TcpObjectSource> OpenTcp(bool downlink);
-    void OpenUdp(bool downlink, const UdpFrameSource::Shape& shape);
+    Ptr<UdpFrameSource> OpenUdp(bool downlink, const UdpFrameSource::Shape& shape);
+    /** A call stream: adaptive (own receiver, rate follows its reports) unless traffic.call.adaptive
+     * is false, then plain UDP. */
+    void OpenCall(bool downlink, const UdpFrameSource::Shape& shape);
     UdpFrameSource::Shape Frames(double rateMbps, double fps, double sigma) const;
+    /** Replay shape of trace <traceDir>/<name>.csv, sped up by the load scale. */
+    UdpFrameSource::Shape Replay(const std::string& name) const;
+    /** One name from a comma-separated list, uniformly. */
+    std::string Pick(const std::string& list);
+    /** Rung of the recorded ladder for the next segment (rate-based adaptation). */
+    std::size_t ChooseRung() const;
     void Log(const char* event, const std::string& value);
+    /** Three fresh RNG streams for the next UDP source of this client. */
+    int64_t NextUdpStream();
 
     HomeConfig m_cfg;
     uint32_t m_index{0};
@@ -106,11 +131,26 @@ class HomeClient : public Object
     Ptr<UniformRandomVariable> m_uniform;
     Ptr<ExponentialRandomVariable> m_exp;
     Ptr<NormalRandomVariable> m_normal;
+    int64_t m_stream{0};          ///< Base stream of this client (see Setup).
+    uint64_t m_udpSources{0};     ///< UDP sources opened so far; each gets its own streams.
 
     uint32_t m_session{0}; ///< Incremented per activity; stale session callbacks are ignored.
     std::vector<Ptr<TcpObjectSource>> m_tcp;
     std::vector<Ptr<UdpFrameSource>> m_udp;
+    std::vector<Ptr<FlowReceiver>> m_receivers; ///< Receivers of the current activity's adaptive streams.
     std::vector<Ptr<UdpFrameSource>> m_keepalive;
+    /** Open browsing connections by id: idle ones wait for reuse until their idle timeout. */
+    struct BrowseConn
+    {
+        Ptr<TcpObjectSource> tcp;
+        bool busy{false};
+        EventId idleClose;
+    };
+    std::map<uint32_t, BrowseConn> m_browse;
+    uint32_t m_browseIds{0};
+    uint32_t m_pageOutstanding{0}; ///< fetches of the current page still loading
+    Ptr<TcpObjectSource> m_beacon; ///< uplink analytics connection of the browsing session
+    EventId m_beaconEvent;
     /** Closed sources stay alive: their sockets may still call back after Close. */
     std::vector<Ptr<Object>> m_closed;
     EventId m_activityEnd;
@@ -122,6 +162,14 @@ class HomeClient : public Object
     // Video playback model of the current session.
     double m_videoSegmentBytes{0.0};
     double m_videoBufferS{0.0};
+    // Recorded-ladder video (traffic.traceDir): title, next segment, rung and throughput samples.
+    bool m_recordedVideo{false};
+    std::size_t m_videoTitle{0};
+    std::size_t m_videoSegment{0};
+    std::size_t m_videoRung{0};
+    Time m_segmentStart;
+    uint64_t m_segmentBytes{0};
+    std::deque<double> m_throughputBps;
     Time m_videoClock;
     bool m_videoPlaying{false};
 };

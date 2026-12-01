@@ -62,6 +62,25 @@ class AggregationTests(unittest.TestCase):
             self.assertIsNone(result['ul_decoded_retry_pct'])
 
 
+class SanityTests(unittest.TestCase):
+    def test_reference_levels_deduplicate_across_int_and_float(self):
+        from run import canonical
+        self.assertEqual(canonical({'a': [1.0, 0.5], 'b': {'c': 2.0}, 'd': True}),
+                         {'a': [1, 0.5], 'b': {'c': 2}, 'd': True})
+
+    def test_client_mean_counts_every_client_once(self):
+        from metrics import client_mean
+        c = {'client': np.array([0., 0., 1.]), 'snr': np.array([40., 40., 10.]),
+             'n': np.array([100., 100., 1.])}
+        self.assertEqual(client_mean(c, 'snr', 'n'), 25.)
+
+    def test_clear_effect_needs_two_standard_errors(self):
+        from check import clear
+        self.assertEqual(clear(dict(mean=1., std=0.1, n=3)), 1.)
+        self.assertEqual(clear(dict(mean=1., std=3., n=3)), 0.)
+        self.assertIsNone(clear(dict(mean=1., std=None, n=1)))
+
+
 class ProvenanceTests(unittest.TestCase):
     def test_library_fix_changes_provenance_without_relinking_scenario(self):
         import tempfile

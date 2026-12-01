@@ -154,7 +154,9 @@ def write_plan(out, design, settings):
     return manifest
 
 
-def execute(out, manifest, jobs):
+def check_stamp(out, manifest, write=True):
+    """Refuse to mix binaries/configs within one campaign. Hashes always cover the full
+    manifest, so every shard or run subset of the same plan has the same stamp."""
     if not BIN.exists():
         raise SystemExit(f'{BIN} not found; build it with: bash scripts/home-wifi/setup.sh')
     hashes = source_hashes(manifest)
@@ -162,7 +164,18 @@ def execute(out, manifest, jobs):
     if stamp.exists() and json.loads(stamp.read_text()) != hashes:
         raise SystemExit('scenario source, binary or configs changed since this campaign started; '
                          'use --clean or a new --out-dir')
-    stamp.write_text(json.dumps(hashes, indent=2) + '\n')
+    if not stamp.exists():
+        if not write:
+            raise SystemExit(f'{stamp} is missing; run with --stamp once before launching run subsets')
+        tmp = stamp.with_suffix('.tmp')
+        tmp.write_text(json.dumps(hashes, indent=2) + '\n')
+        tmp.replace(stamp)
+
+
+def execute(out, manifest, jobs, runs=None, record=True):
+    """Run ``runs`` (default: every run of the manifest). ``record=False`` skips the shared
+    run-outcomes.json, for many concurrent subsets on a shared file system."""
+    check_stamp(out, manifest, write=record)
     (out/'logs').mkdir(exist_ok=True)
 
     def one(run):
@@ -181,8 +194,9 @@ def execute(out, manifest, jobs):
         return row
 
     with cf.ThreadPoolExecutor(max_workers=jobs) as pool:
-        rows = list(pool.map(one, manifest['runs']))
-    (out/'run-outcomes.json').write_text(json.dumps(dict(runs=rows), indent=2) + '\n')
+        rows = list(pool.map(one, manifest['runs'] if runs is None else runs))
+    if record:
+        (out/'run-outcomes.json').write_text(json.dumps(dict(runs=rows), indent=2) + '\n')
     failed = [r['id'] for r in rows if r['exit'] != 0]
     print(f'completed {len(rows) - len(failed)}/{len(rows)} runs', flush=True)
     if failed:
@@ -216,6 +230,14 @@ def main():
     parser.add_argument('--describe', action='store_true', help='print the plan and exit')
     parser.add_argument('--plan-only', action='store_true', help='write configs without simulating')
     parser.add_argument('--clean', action='store_true', help="delete this campaign's files first")
+    parser.add_argument('--run-ids', help='comma-separated run ids to run (one task of a Slurm/PyLauncher '
+                        'batch); needs the stamp from --stamp and does not write run-outcomes.json')
+    parser.add_argument('--stamp', action='store_true',
+                        help='write source-hashes.json for the built binary and exit (before --run-ids tasks)')
+    parser.add_argument('--list-runs', action='store_true', help='print every planned run id and exit')
+    parser.add_argument('--shard', help='K/N: run only runs whose manifest position is K mod N (0-based). '
+                        'Every machine plans the same manifest; build_dataset.py on the collector then '
+                        'needs all raw/<run-id>/ directories copied back into one campaign directory.')
     args = parser.parse_args()
 
     design = json.loads(args.design.read_text())
@@ -240,8 +262,32 @@ def main():
             print(f'resuming with the saved plan in {out}/manifest.json (preset options ignored)')
     else:
         manifest = write_plan(out, design, settings)
+    if args.list_runs:
+        print('\n'.join(r['id'] for r in manifest['runs']))
+        return
+    if args.stamp:
+        check_stamp(out, manifest)
+        print(f'stamped {out}/source-hashes.json')
+        return
+    runs, record = None, True
+    if args.run_ids:
+        wanted = args.run_ids.split(',')
+        by_id = {r['id']: r for r in manifest['runs']}
+        unknown = [r for r in wanted if r not in by_id]
+        if unknown:
+            parser.error(f'unknown run ids: {unknown[:3]}')
+        runs, record = [by_id[r] for r in wanted], False
+    if args.shard:
+        try:
+            k, n = (int(x) for x in args.shard.split('/'))
+        except ValueError:
+            parser.error('--shard must be K/N, e.g. 3/20')
+        if not 0 <= k < n:
+            parser.error('--shard needs 0 <= K < N')
+        runs = [r for i, r in enumerate(runs or manifest['runs']) if i % n == k]
+        print(f"shard {k}/{n}: {len(runs)} runs", flush=True)
     if not args.plan_only:
-        execute(out, manifest, args.jobs)
+        execute(out, manifest, args.jobs, runs, record)
 
 
 if __name__ == '__main__':

@@ -8,8 +8,13 @@ summary.json. Every column belongs to one group:
   label  ground truth, never a model input (presence, activity, demand, link loss)
   e2e    endpoint view of each client: delivered bytes/packets, delay, loss, TCP state
   link   wireless link seen at the AP: RSSI/SNR, MCS/PHY rate, MPDU and retry counts
-  mac    AP MAC per client: airtime, acked bytes, failures, MAC delay, queue, association
-  ap     AP-wide channel and queue state (busy fractions, OBSS, client counts, qdisc)
+  mac    AP MAC per client: airtime, acked bytes, failures, MAC delay, queue, association, band
+  aprtt  lowest TCP round-trip time per bin that the AP measures passively on forwarded segments:
+         AP to client (downlink data to the client's ACK), AP to server (uplink data to the server's ACK)
+  flow   the AP's connection table (as a router's NAT/conntrack keeps it from packet headers): the
+         client's open TCP connections and live UDP flows, those with a packet in the bin, and new ones
+  ap     AP-wide channel and queue state (busy fractions, OBSS, client counts, qdisc), with the
+         2.4 GHz radio's state in the *_24 columns when the AP is dual-band
 
 Check a run directory:  python3 scripts/home-wifi/home_dataset.py --check results/home-wifi/smoke
 """
@@ -31,17 +36,24 @@ CLIENT_GROUPS = {
              'dl_phy_mbps', 'ul_mpdus', 'ul_retries', 'dl_mpdus', 'dl_retries'],
     'mac': ['dl_airtime_ms', 'ul_airtime_ms', 'dl_acked_bytes', 'ul_rx_bytes', 'dl_failed_mpdus',
             'dl_dropped_mpdus', 'dl_mac_delay_ms', 'ap_queue_bytes', 'ap_queue_pkts',
-            'ap_associated'],
+            'ap_associated', 'band'],
+    'aprtt': ['ap_rtt_lan_ms', 'ap_rtt_wan_ms'],
+    'flow': ['ap_tcp_conns', 'ap_udp_conns', 'ap_active_conns', 'ap_new_conns'],
 }
 AP_GROUPS = {
     'label': ['present_clients', 'active_clients', 'neighbors_on', 'waveform_on'],
     'ap': ['associated_clients', 'transmitting_clients', 'idle_frac', 'cca_busy_frac', 'rx_frac',
            'tx_frac', 'obss_airtime_ms', 'obss_ppdus', 'rx_failed_ppdus', 'bcast_airtime_ms',
-           'qdisc_bytes', 'qdisc_pkts', 'qdisc_drops'],
+           'qdisc_bytes', 'qdisc_pkts', 'qdisc_drops', 'associated_clients_24', 'idle_frac_24',
+           'cca_busy_frac_24', 'rx_frac_24', 'tx_frac_24'],
 }
 CLIENT_COLUMNS = [name for names in CLIENT_GROUPS.values() for name in names]
+# Auxiliary per-client trace columns kept outside the fixed feature order: sample
+# counts used to aggregate means correctly (MAC delay is averaged over acked MPDUs, the
+# passive RTTs over their samples).
+AUX_CLIENT_COLUMNS = ['dl_acked_mpdus', 'ap_rtt_lan_n', 'ap_rtt_wan_n']
 AP_COLUMNS = [name for names in AP_GROUPS.values() for name in names]
-ACTIVITIES = ['idle', 'web', 'video', 'call', 'gaming', 'download', 'upload', 'camera']
+ACTIVITIES = ['idle', 'web', 'video', 'call', 'gaming', 'download', 'upload', 'camera', 'browse']
 DEVICES = ['phone', 'laptop', 'tv', 'console', 'camera']
 
 
@@ -88,8 +100,13 @@ def load_run(run_dir):
     with open(run_dir/'clients.csv', newline='') as f:
         device = np.array([DEVICES.index(row['device']) for row in csv.DictReader(f)])
     summary = json.loads((run_dir/'summary.json').read_text())
-    return dict(time_s=time_s, client=client.astype(np.float32), ap=ap.astype(np.float32),
-                device=device, interval_s=summary['sampleIntervalMs'] / 1000.0)
+    result = dict(time_s=time_s, client=client.astype(np.float32), ap=ap.astype(np.float32),
+                  device=device, interval_s=summary['sampleIntervalMs'] / 1000.0)
+    # Traces written before dl_acked_mpdus existed simply lack client_aux.
+    if all(name in header for name in AUX_CLIENT_COLUMNS):
+        aux = rows[:, [header.index(name) for name in AUX_CLIENT_COLUMNS]]
+        result['client_aux'] = aux.reshape(bins, clients, len(AUX_CLIENT_COLUMNS)).astype(np.float32)
+    return result
 
 
 def check_run(run_dir):
@@ -100,6 +117,9 @@ def check_run(run_dir):
     total = fractions.sum(axis=1)
     if np.abs(total - 1).max() > 1e-3:
         raise ValueError(f'{run_dir}: PHY state fractions sum to {total.min():.4f}..{total.max():.4f}')
+    band24 = ap[:, [AP_COLUMNS.index(c + '_24') for c in ('idle_frac', 'cca_busy_frac', 'rx_frac', 'tx_frac')]]
+    if np.isfinite(band24).all() and np.abs(band24.sum(axis=1) - 1).max() > 1e-3:
+        raise ValueError(f'{run_dir}: 2.4 GHz PHY state fractions do not sum to 1')
     client = run['client']
     dl_mbps = client[..., CLIENT_COLUMNS.index('e2e_dl_bytes')] * 8 / run['interval_s'] / 1e6
     present = client[..., CLIENT_COLUMNS.index('present')]

@@ -1,21 +1,24 @@
 {
-  "description": "Home Wi-Fi campaign: each profile draws one value per knob from its train list; held-out profiles change one knob to a held-out value. Every profile runs with matched RNG replicates.",
+  "description": "Home Wi-Fi campaign: each profile draws one value per knob from its list (a value listed twice is drawn twice as often), and whole profiles are split at random into train, validation and test, as in the satellite dataset; no knob value is held out. Every profile runs with matched RNG replicates. The study preset feeds the UNUM-style training study (docs/home-wifi/unum-study.md): 600 s measured per run so every client sees several activity switches, after a 30 s warm-up that excludes the start-up transient.",
   "designSeed": 20261029,
   "rngStart": 1,
   "splitFractions": {"train": 0.7, "validation": 0.1, "test": 0.2},
   "presets": {
     "smoke": {"profiles": 2, "replicates": 1, "simTime": 30, "heldOutPerValue": 0},
     "pilot": {"profiles": 24, "replicates": 2, "simTime": 120, "heldOutPerValue": 1},
-    "full": {"profiles": 300, "replicates": 3, "simTime": 300, "heldOutPerValue": 4}
+    "full": {"profiles": 300, "replicates": 3, "simTime": 300, "heldOutPerValue": 4},
+    "study": {"profiles": 436, "replicates": 3, "simTime": 630, "heldOutPerValue": 0},
+    "study500": {"profiles": 166, "replicates": 3, "simTime": 630, "heldOutPerValue": 0}
   },
   "base": {
-    "time": {"warmUp": 5, "sampleIntervalMs": 100},
-    "interference": {"neighborStas": 2, "neighborDistanceM": 15}
+    "time": {"warmUp": 30, "sampleIntervalMs": 10},
+    "interference": {"neighborStas": 2, "neighborDistanceM": 15},
+    "traffic": {"traceDir": "scratch/home-wifi/traces", "camera": {"traces": "tplink,netatmo,dropcam"}}
   },
   "knobs": {
-    "clients.count": {"train": [2, 3, 4, 6, 8], "heldOut": [12]},
-    "@mix": {"train": ["family", "streaming", "work-from-home"], "heldOut": ["smart-home"]},
-    "@home": {"train": ["apartment", "house"], "heldOut": ["large-house"]},
+    "clients.count": {"train": [2, 3, 4, 6, 8, 10, 12, 16]},
+    "@mix": {"train": ["family", "streaming", "work-from-home", "smart-home"]},
+    "@home": {"train": ["apartment", "house", "large-house"]},
     "clients.loadScale": {"train": [0.5, 1, 2]},
     "clients.activityTimeScale": {"train": [0.5, 1, 2]},
     "churn.meanPresentS": {"train": [60, 180, 600]},
@@ -24,10 +27,12 @@
     "channel.shadowingSigmaDb": {"train": [0, 3, 6]},
     "channel.blockageRatePerMin": {"train": [0, 1, 4]},
     "interference.neighborBss": {"train": [0, 1, 2]},
-    "interference.neighborRateMbps": {"train": [2, 10, 30], "heldOut": [80]},
+    "interference.neighborRateMbps": {"train": [2, 10, 30, 80]},
     "interference.neighborWallLossDb": {"train": [8, 12, 20]},
     "interference.waveform.enabled": {"train": [false, false, true]},
-    "wan.rateMbps": {"train": [100, 500]}
+    "wan.rateMbps": {"train": [100, 500]},
+    "mobility.enabled": {"train": [false, true]},
+    "wifi.channelWidthMhz": {"train": [20, 20, 40, 80]}
   },
   "groups": {
     "@mix": {

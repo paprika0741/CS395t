@@ -94,6 +94,13 @@ ClientLinkDynamics::Setup(const HomeConfig& cfg,
     m_blockageLength->SetStream(stream + 2);
 }
 
+void
+ClientLinkDynamics::SetBand24(bool band24)
+{
+    m_bandGainDb = band24 ? 20.0 * std::log10(5180.0 / 2437.0) : 0.0;
+    m_wallScale = band24 ? 0.7 : 1.0;
+}
+
 /** Draw the wall offset and stationary shadowing value, then apply and schedule updates. */
 void
 ClientLinkDynamics::Start()
@@ -122,13 +129,13 @@ ClientLinkDynamics::Update()
 void
 ClientLinkDynamics::Apply()
 {
-    m_loss->SetLocalLoss(m_client, GetLocalLossDb());
+    m_loss->SetLocalLoss(m_client, GetLocalLossDb() - m_bandGainDb);
 }
 
 double
 ClientLinkDynamics::GetLocalLossDb() const
 {
-    return GetWalls() * m_wallLossDb + m_shadowDb + (IsBlocked() ? m_blockageDepthDb : 0.0);
+    return GetWalls() * m_wallLossDb * m_wallScale + m_shadowDb + (IsBlocked() ? m_blockageDepthDb : 0.0);
 }
 
 double

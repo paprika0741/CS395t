@@ -8,6 +8,7 @@ Writes <campaign>/dataset/runs/<run-id>.npz with
   ap      float32 (T, F_ap)         columns in index['apColumns'] order
   time_s  float64 (T,)              end of each bin
   device  int     (C,)              index into index['devices']
+  client_aux float32 (T, C, A)      sample counts in index['auxClientColumns'] order (newer traces)
 and <campaign>/dataset/index.json with column groups, splits and per-profile knob
 values. Windows (history/horizon) are cut by the consumer, never across runs.
 Existing run archives are reused unless --rebuild is given.
@@ -20,7 +21,8 @@ from pathlib import Path
 
 import numpy as np
 
-from home_dataset import ACTIVITIES, AP_COLUMNS, AP_GROUPS, CLIENT_COLUMNS, CLIENT_GROUPS, DEVICES, load_run
+from home_dataset import (ACTIVITIES, AP_COLUMNS, AP_GROUPS, AUX_CLIENT_COLUMNS, CLIENT_COLUMNS, CLIENT_GROUPS,
+                          DEVICES, load_run)
 
 
 def convert(run, target, rebuild):
@@ -71,6 +73,7 @@ def main():
     index = dict(format='home-wifi-npz-v1', campaign=str(args.campaign.resolve()),
                  intervalS=intervals.pop() if intervals else None,
                  clientColumns=CLIENT_COLUMNS, clientGroups=group_of(CLIENT_GROUPS),
+                 auxClientColumns=AUX_CLIENT_COLUMNS,
                  apColumns=AP_COLUMNS, apGroups=group_of(AP_GROUPS),
                  activities=ACTIVITIES, devices=DEVICES, splits=splits,
                  profiles={p['id']: dict(split=p['split'], values=p['values']) for p in manifest['profiles']},

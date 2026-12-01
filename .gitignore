@@ -42,6 +42,7 @@ __pycache__/
 test_*.py
 !scripts/dataset/test_stream.py
 !experiments/knob-sweep/test_sweep.py
+!experiments/home-unum/test_home_unum.py
 *_test.py
 .pytest_cache/
 .coverage
@@ -52,3 +53,5 @@ htmlcov/
 .venv/
 venv/
 /.aws/
+
+local/

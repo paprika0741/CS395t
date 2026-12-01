@@ -14,7 +14,7 @@ METRICS = [
     ('dl_acked_mac_mbps', 'ap', 'Mbit/s'), ('ul_decoded_mac_mbps', 'ap', 'Mbit/s'),
     ('dl_retry_pct', 'ap', '%'), ('ul_decoded_retry_pct', 'ap', '%'),
     ('dl_failed_attempt_pct', 'ap', '%'), ('dl_drops_per_s', 'ap', 'MPDU/s'),
-    ('dl_mac_delay_ms', 'ap', 'ms'), ('ul_snr_db', 'ap', 'dB'),
+    ('dl_mac_delay_ms', 'ap', 'ms'), ('ul_snr_db', 'ap', 'dB'), ('ul_snr_client_db', 'ap', 'dB'),
     ('queue_bytes', 'ap', 'bytes'), ('busy_frac', 'ap', 'fraction'),
     ('associated_clients', 'ap', 'clients'), ('transmitting_clients', 'ap', 'clients'),
     ('obss_airtime_frac', 'ap', 'fraction'), ('rx_failed_ppdus_per_s', 'ap', 'PPDU/s'),
@@ -42,6 +42,15 @@ def weighted(c, field, weight):
     return ratio(np.sum(c[field][valid]*c[weight][valid]), np.sum(c[weight][valid]))
 
 
+def client_mean(c, field, weight):
+    """Mean over clients of each client's weighted mean: every client counts once, so a
+    change in which client sends most PPDUs does not look like a change of the radio link."""
+    means = [weighted({k: v[c['client'] == client] for k, v in c.items()}, field, weight)
+             for client in np.unique(c['client'])]
+    means = [m for m in means if np.isfinite(m)]
+    return float(np.mean(means)) if means else math.nan
+
+
 def summarize(directory, cfg):
     c, a = load(directory/'client-bins.csv'), load(directory/'ap-bins.csv')
     dt = cfg['time']['sampleIntervalMs']/1000
@@ -64,6 +73,7 @@ def summarize(directory, cfg):
         dl_drops_per_s=total('dl_dropped_mpdus')/duration,
         dl_mac_delay_ms=weighted(c, 'dl_mac_delay_ms', 'dl_acked_mpdus'),
         ul_snr_db=weighted(c, 'ul_snr_db', 'ul_ppdus'),
+        ul_snr_client_db=client_mean(c, 'ul_snr_db', 'ul_ppdus'),
         queue_bytes=total('ap_queue_bytes')/len(times),
         busy_frac=float(np.mean(1-a['idle_frac'])),
         associated_clients=float(np.mean(a['associated_clients'])),

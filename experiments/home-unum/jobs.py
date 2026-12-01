@@ -93,6 +93,21 @@ EXPERIMENTS['E6 joint vs per-client'] = dict(
     configs=['wifi-unum', 'per-client'],
     question='Does one joint model of the whole AP beat the same model applied to each client separately '
              '(compared on the per-client targets)?')
+
+# Every experiment runs twice: on the 10 ms subset above and on the full 100 ms token set (all
+# 436 households; 10 + 10 tokens = 1 s of history, 1 s ahead). The 100 ms twin of config X is
+# X-100ms.
+VARIANT = '-100ms'
+for _name, _c in list(CONFIGS.items()):
+    CONFIGS[_name + VARIANT] = {**_c, 'token_ms': 100, 'tokens': '100'}
+for _e in EXPERIMENTS.values():
+    _e['configs'] = [x for c in _e['configs'] for x in (c, c + VARIANT)]
+    if 'ablate' in _e:
+        _e['ablate'] = [x for c in _e['ablate'] for x in (c, c + VARIANT)]
+# Run order: experiment by experiment, each config at 10 ms then at 100 ms; the ablations right
+# after their two default models.
+ORDER = ['wifi-unum', 'absolute', 'lstm', 'mlp', 'history-c50', 'tier-endpoint', 'unum-endpoint', 'per-client']
+ORDER = [x for c in ORDER for x in (c, c + VARIANT)]
 ABLATED = sorted({c for e in EXPERIMENTS.values() for c in e.get('ablate', [])})
 ABLATE_GROUPS = {'full': ('e2e', 'tcp', 'link', 'mac', 'aprtt', 'flow', 'ap', 'device')}
 PROBED = sorted({c for e in EXPERIMENTS.values() for c in e.get('probes', [])})
@@ -203,11 +218,7 @@ def assign(nodes: int, phase: str) -> dict[int, list[str]]:
     if phase == 'prepare':
         return {0: [f'tokenize:{t}' for t in TOKEN_SETS] + ['classical']}
     train = [j for j in jobs() if j.startswith('train:')]
-    # The default first (the ablation reads it), then the longest configs; per-client last.
-    weight = lambda j: (j[6:].rsplit('-s', 1)[0] == 'per-client', j[6:].rsplit('-s', 1)[0] != 'wifi-unum',
-                        CONFIGS[j[6:].rsplit('-s', 1)[0]]['architecture'] != 'wifi-unum',
-                        -CONFIGS[j[6:].rsplit('-s', 1)[0]]['context'], j)
-    order = sorted(train, key=weight)
+    order = sorted(train, key=lambda j: (ORDER.index(j[6:].rsplit('-s', 1)[0]), j))
     node_of = {job: i % nodes for i, job in enumerate(order)}
     plan: dict[int, list[str]] = {i: [] for i in range(nodes)}
     if phase == 'train':

@@ -230,7 +230,7 @@ UNITS = {
     'qdisc_bytes': ('Qdisc backlog', 1e-3, 'kB'), 'transmitting_clients': ('Transmitting clients', 1, 'clients'),
     'associated_clients': ('Associated clients', 1, 'clients'), 'obss_airtime_ms': ('Neighbour airtime', 1, 'ms per token'),
 }
-UNIT_CONFIGS = ('wifi-unum', 'tier-endpoint', 'unum-endpoint', 'lstm', 'mlp')
+UNIT_CONFIGS = tuple(c + v for c in ('wifi-unum', 'tier-endpoint', 'unum-endpoint', 'lstm', 'mlp') for v in ('', '-100ms'))
 
 
 def units(summary, token_s):
@@ -366,6 +366,8 @@ COMPARISONS = [
     ('wifi-unum', 'per-client', 'test', 'client', 'error'),
     ('wifi-unum', 'per-client', 'test', 'outcome', 'error'),
 ]
+# The same comparisons on the full 100 ms token set (jobs.VARIANT).
+COMPARISONS += [(a + '-100ms', b + '-100ms', *rest) for a, b, *rest in COMPARISONS]
 
 
 def comparisons(by_config):

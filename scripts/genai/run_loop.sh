@@ -12,13 +12,15 @@
 # host first.
 # Each job still follows the GenAI rules: one model, one GPU, an 11-hour cap.
 #
-# Environment: GENAI_HOSTS ("genai4 genai1 genai3 genai2"), POLL (120 s), PHASES ("train probe").
+# Environment: GENAI_HOSTS ("genai4 genai1 genai3 genai2"), POLL (120 s), PHASES ("train probe"),
+# REVERSE (0; 1 runs the queue from its last job backwards).
 set -uo pipefail
 
 ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
 HOSTS=(${GENAI_HOSTS:-genai4 genai1 genai3 genai2})
 PHASES=(${PHASES:-train probe})
 POLL=${POLL:-120}
+REVERSE=${REVERSE:-0}   # 1: take jobs from the end of the run order (another machine runs it forwards)
 STUDY=/ssd1/rk32245/datasets/home-wifi/study11
 REPO=/home/rk32245/cs395t
 VENV_PY=/ssd1/rk32245/venv/bin/python
@@ -42,7 +44,7 @@ trap 'rm -rf "$LOCK"' EXIT
 next_job() {
   local phase job
   for phase in "${PHASES[@]}"; do
-    job=$("${JOBS[@]}" next --root "$MIRROR" --phase "$phase")
+    job=$("${JOBS[@]}" next --root "$MIRROR" --phase "$phase" $( ((REVERSE)) && echo --reverse))
     [[ -z $job ]] || { echo "$job"; return; }
   done
 }
@@ -64,7 +66,7 @@ idle_gpus() {
 }
 
 LAST_FAILED=   # bash 3.2 on macOS: no associative arrays
-log "loop started: hosts ${HOSTS[*]}, phases ${PHASES[*]}, mirror $MIRROR"
+log "loop started: hosts ${HOSTS[*]}, phases ${PHASES[*]}, reverse $REVERSE, mirror $MIRROR"
 while true; do
   JOB=$(next_job)
   if [[ -z $JOB ]]; then log 'no runnable job left; done'; exit 0; fi

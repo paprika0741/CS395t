@@ -281,6 +281,8 @@ def main():
                                     'complete (nothing if none); for one-job-at-a-time hosts such as GenAI-ECE')
     n.add_argument('--root', type=Path, required=True)
     n.add_argument('--phase', choices=('train', 'probe'), required=True)
+    n.add_argument('--reverse', action='store_true',
+                   help='from the end of the run order (a second machine working towards the first)')
     for parser in (c, q, f):
         parser.add_argument('--device', default='cpu', help='cpu, or cuda on GPU queues')
     for parser in (c, q):
@@ -329,7 +331,8 @@ def main():
         return
     if args.action == 'next':
         root = args.root.resolve()
-        for job in (j for names in assign(1, args.phase).values() for j in names):
+        order = [j for names in assign(1, args.phase).values() for j in names]
+        for job in (reversed(order) if args.reverse else order):
             if not command(job, root)[1].exists() and \
                     all(command(dep, root)[1].exists() for dep in dependencies(job)):
                 print(job)

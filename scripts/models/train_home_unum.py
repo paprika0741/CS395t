@@ -35,7 +35,7 @@ import sys
 import threading
 import time
 import warnings
-from dataclasses import asdict
+from dataclasses import asdict, replace
 from pathlib import Path
 
 import numpy as np
@@ -632,6 +632,8 @@ def train(args):
     amp = args.precision == 'bf16' and device.type == 'cuda'
     schema = tokens.schema(args.tier, args.targets, tuple(args.drop_groups))
     trial = TRIALS[args.trial or ('joint128' if args.architecture == 'wifi-unum' else 'w256')]
+    if args.learning_rate:
+        trial = replace(trial, learning_rate=args.learning_rate)
     rng = np.random.default_rng(args.seed)
     train_split = tokens.split('train')
     length = args.context + args.horizon
@@ -796,6 +798,7 @@ def main():
     p.add_argument('--horizon', type=int, default=10, help='future tokens')
     p.add_argument('--trial', choices=sorted(TRIALS), help='default: joint128 for wifi-unum, w256 otherwise')
     p.add_argument('--target', choices=('delta', 'absolute'), default='delta')
+    p.add_argument('--learning-rate', type=float, help='override the trial\'s peak learning rate')
     p.add_argument('--epochs', type=int, default=30)
     p.add_argument('--patience', type=int, default=6)
     p.add_argument('--min-improvement', type=float, default=.001)

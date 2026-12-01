@@ -119,6 +119,7 @@ RAW_PROBE_CONTEXTS = ()   # no probe experiment in this design
 TRAIN_ARGS = ['--epochs', '40', '--patience', '40', '--batch-size', '128', '--train-windows-per-epoch', '100000000',
               '--validation-windows', '20000', '--device', 'cpu']
 # --smoke: tiny budgets that only check the pipeline (synthetic_campaign.py data, a laptop).
+NON_UNUM_LR = 2e-4   # flat UNUM, LSTM and MLP (see command())
 SMOKE_TRAIN_ARGS = ['--epochs', '1', '--patience', '1', '--batch-size', '32', '--train-windows-per-epoch', '256',
                     '--validation-windows', '128', '--test-windows', '256',
                     '--warmup-steps', '5', '--trial', 'compact', '--device', 'cpu']
@@ -172,6 +173,10 @@ def command(job, root: Path, threads: int = 0, smoke: bool = False, device: str 
         argv[argv.index('--device') + 1] = device
         if c.get('drop'):
             argv += ['--drop-groups', *c['drop']]
+        if c['architecture'] != 'wifi-unum' and not smoke:
+            # The satellite w256 trial (peak 5e-4) diverges here at batch 128 (flat UNUM at epoch
+            # 5-6, loss > 1000); 2e-4 is the satellite's compact-trial rate.
+            argv += ['--learning-rate', str(NON_UNUM_LR)]
         if c.get('target'):
             argv += ['--target', c['target']]
         if threads:

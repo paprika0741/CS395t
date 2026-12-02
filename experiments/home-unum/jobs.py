@@ -104,6 +104,8 @@ for _e in EXPERIMENTS.values():
     _e['configs'] = [x for c in _e['configs'] for x in (c, c + VARIANT)]
     if 'ablate' in _e:
         _e['ablate'] = [x for c in _e['ablate'] for x in (c, c + VARIANT)]
+# The 10 ms per-client run diverged in bf16 at epoch 24 (loss 1.38 -> 141); it is retrained in fp32.
+CONFIGS['per-client'] = {**CONFIGS['per-client'], 'precision': 'fp32'}
 # Run order: experiment by experiment, each config at 10 ms then at 100 ms; the ablations right
 # after their two default models.
 ORDER = ['wifi-unum', 'absolute', 'lstm', 'mlp', 'history-c50', 'tier-endpoint', 'unum-endpoint', 'per-client']
@@ -180,6 +182,8 @@ def command(job, root: Path, threads: int = 0, smoke: bool = False, device: str 
             argv += ['--learning-rate', str(NON_UNUM_LR), '--precision', 'fp32']
         if c.get('target'):
             argv += ['--target', c['target']]
+        if c.get('precision') and not smoke:
+            argv += ['--precision', c['precision']]
         if threads:
             argv += ['--threads', str(threads)]
         return argv, out/'comparison.json'

@@ -174,9 +174,10 @@ def command(job, root: Path, threads: int = 0, smoke: bool = False, device: str 
         if c.get('drop'):
             argv += ['--drop-groups', *c['drop']]
         if c['architecture'] != 'wifi-unum' and not smoke:
-            # The satellite w256 trial (peak 5e-4) diverges here at batch 128 (flat UNUM at epoch
-            # 5-6, loss > 1000); 2e-4 is the satellite's compact-trial rate.
-            argv += ['--learning-rate', str(NON_UNUM_LR)]
+            # The satellite baselines (flat UNUM, LSTM, MLP) train in fp32 like the satellite study:
+            # under bf16 autocast flat UNUM diverged at epoch 5-6 (loss > 1000), at peak 5e-4 and
+            # at 2e-4. 2e-4 is the satellite's compact-trial rate (w256's 5e-4 also diverged).
+            argv += ['--learning-rate', str(NON_UNUM_LR), '--precision', 'fp32']
         if c.get('target'):
             argv += ['--target', c['target']]
         if threads:

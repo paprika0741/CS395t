@@ -74,9 +74,11 @@ CONFIGS = {
 
 EXPERIMENTS = {
     'E1 formulation and baselines': dict(
-        configs=['wifi-unum', 'absolute', 'lstm', 'mlp'],
-        question='Delta (offset from the last bucket) vs absolute bucket targets, against LSTM and MLP '
-                 'baselines and the last-token and history-mean baselines (scored with every model).'),
+        configs=['wifi-unum', 'absolute', 'lstm', 'mlp', 'unum-endpoint', 'tier-endpoint'],
+        question='Delta (offset from the last bucket) vs absolute bucket targets, against the original UNUM '
+                 '(one flow, endpoint data), LSTM and MLP baselines, Wi-Fi UNUM on endpoint data only, and the '
+                 'last-token and history-mean baselines (scored with every model). Models with different targets '
+                 'compare on the six end-to-end outcomes.'),
     'E2 history': dict(
         configs=['wifi-unum', 'history-c50'],
         question='Does 50 tokens of history forecast the next 10 tokens better than 10 tokens?'),
@@ -84,10 +86,6 @@ EXPERIMENTS = {
         configs=[], ablate=['wifi-unum'],
         question='Which input group does the trained default model rely on? Each group is shuffled across '
                  'test samples (permutation importance); no model is retrained.'),
-    'E5 UNUM endpoint': dict(
-        configs=['unum-endpoint', 'tier-endpoint', 'wifi-unum'],
-        question='The original single-flow UNUM on one client\'s endpoint data vs joint Wi-Fi UNUM on the '
-                 'same kind of data and on the full AP view (compared on the per-client targets).'),
 }
 EXPERIMENTS['E6 joint vs per-client'] = dict(
     configs=['wifi-unum', 'per-client'],

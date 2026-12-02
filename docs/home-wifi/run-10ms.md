@@ -36,10 +36,9 @@ repository root.
 
 | Exp. | Question | Configs (each also as `<config>-100ms`) |
 |---|---|---|
-| E1 | Delta vs absolute targets vs LSTM/MLP. Last-token and history-mean baselines are scored with every model. | `wifi-unum`, `absolute`, `lstm`, `mlp` |
+| E1 | Delta vs absolute targets vs the original UNUM (one flow, endpoint data), LSTM/MLP and Wi-Fi UNUM on endpoint data only. Last-token and history-mean baselines are scored with every model. Compared on the 6 end-to-end outcomes. | `wifi-unum`, `absolute`, `lstm`, `mlp`, `unum-endpoint`, `tier-endpoint` |
 | E2 | Does 50 tokens of history beat 10? | `history-c50` (vs `wifi-unum`) |
 | E4 | Ablation on the trained weights: shuffle one input group at a time on the test set (permutation importance). No retraining. | `ablate:wifi-unum`, which needs the trained `wifi-unum` |
-| E5 | Original single-flow UNUM on one client's endpoint data vs joint models | `unum-endpoint`, `tier-endpoint` (joint, every client's e2e and TCP data only) |
 | E6 | Joint vs the same model applied to one client at a time | `per-client` |
 
 `experiments/home-unum/jobs.py` defines every job, and `jobs.py list` prints them.

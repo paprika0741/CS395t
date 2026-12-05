@@ -17,7 +17,7 @@ EOF
 }
 
 GPU_ID= JOB= NEXT= MAX_HOURS= DRY_RUN=0 SMOKE=0
-FULL_STUDY=/ssd1/rk32245/datasets/home-wifi/study11
+FULL_STUDY=/ssd1/$USER/datasets/home-wifi/study11
 STUDY=${GENAI_STUDY:-$FULL_STUDY}
 while (($#)); do
   case "$1" in
@@ -57,7 +57,7 @@ EXTRA=()
 (( ! SMOKE )) || EXTRA=(--smoke)
 
 REPO=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
-PY=${GENAI_PYTHON:-${GENAI_VENV:-/ssd1/rk32245/venv}/bin/python}
+PY=${GENAI_PYTHON:-${GENAI_VENV:-/ssd1/$USER/venv}/bin/python}
 [[ -x $PY ]] || { echo "Python environment missing: $PY; run scripts/genai/setup.sh" >&2; exit 1; }
 JOBS=("$PY" "$REPO/experiments/home-unum/jobs.py")
 
@@ -92,7 +92,7 @@ command -v nvidia-smi >/dev/null || { echo 'nvidia-smi is required' >&2; exit 1;
 command -v timeout >/dev/null || { echo 'timeout is required to cap job duration' >&2; exit 1; }
 command -v flock >/dev/null || { echo 'flock is required' >&2; exit 1; }
 # One home Wi-Fi job at a time from this account, on any GPU of this host.
-LOCK_DIR=${GENAI_LOCK_DIR:-/ssd1/rk32245/locks}
+LOCK_DIR=${GENAI_LOCK_DIR:-/ssd1/$USER/locks}
 mkdir -p "$LOCK_DIR"
 exec 8>"$LOCK_DIR/home-wifi-training.lock"
 flock -n 8 || { echo 'another home Wi-Fi job from this account is running on this host' >&2; exit 1; }

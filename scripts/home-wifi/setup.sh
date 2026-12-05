@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 #
-# Build the home-wifi scenario. Reuses an ns-3-dev checkout made by
-# scripts/setup.sh, or clones ns-3.48 and applies the repository's ns-3 patch
-# (5G-LENA NR is not needed). Then symlinks scratch/home-wifi, builds only that
-# target, runs config/smoke.json and checks its traces.
+# Build the home-wifi scenario. Reuses an ns-3.48 checkout in ns-3-dev/ (or
+# $NS3_DIR), or clones one, and applies the repository's ns-3 patch. Then
+# symlinks scratch/home-wifi, builds only that target, runs config/smoke.json
+# and checks its traces.
 #
 # Usage:
 #   bash scripts/home-wifi/setup.sh                # link, build, smoke-test
@@ -17,7 +17,7 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT_DIR="$(cd "$SCRIPT_DIR/../.." && pwd)"
 NS3_DIR="${NS3_DIR:-$ROOT_DIR/ns-3-dev}"
 NS3_TAG="ns-3.48"
-NS3_PATCH="$ROOT_DIR/patches/ns3-v3.48-local-ntn.patch"
+NS3_PATCH="$ROOT_DIR/patches/ns-3.48.patch"
 SCENARIO_SRC="$ROOT_DIR/scratch/home-wifi"
 SCENARIO_LINK="$NS3_DIR/scratch/home-wifi"
 SKIP_VERIFY=0
@@ -48,7 +48,7 @@ elif [[ -e "$NS3_DIR" ]]; then
 else
     git clone --depth 1 --branch "$NS3_TAG" https://gitlab.com/nsnam/ns-3-dev.git "$NS3_DIR"
 fi
-# Same rule as scripts/setup.sh: accept an applied patch, apply a clean one, reject conflicts.
+# Accept an already applied patch, apply a clean one, reject conflicting edits.
 if git -C "$NS3_DIR" apply --reverse --check "$NS3_PATCH" 2>/dev/null; then
     echo "    already applied: $NS3_PATCH"
 elif git -C "$NS3_DIR" apply --check "$NS3_PATCH"; then
@@ -66,7 +66,7 @@ echo "    $SCENARIO_LINK -> $(readlink "$SCENARIO_LINK")"
 
 cd "$NS3_DIR"
 if [[ ! -d cmake-cache ]]; then
-    echo "==> Configuring ns-3 (optimized; examples off), as scripts/setup.sh does"
+    echo "==> Configuring ns-3 (optimized; examples off)"
     ./ns3 configure --disable-examples --build-profile=optimized
 fi
 echo "==> Building home-wifi"

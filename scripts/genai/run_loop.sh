@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# Run on the Mac. Works through the home Wi-Fi queue on the GenAI-ECE hosts: picks the next
+# Run on a laptop or workstation (the coordinator). Works through the home Wi-Fi queue on the GenAI-ECE hosts: picks the next
 # unfinished job, waits for a GPU that is idle on two checks POLL seconds apart on a host that
 # has the job's token set staged, starts train.sh for that single job there (in tmux), waits for
-# it, and copies its output back to the Mac mirror.
+# it, and copies its output back to the local mirror.
 #
 #   nohup caffeinate -i bash scripts/genai/run_loop.sh >> local/genai-loop.log 2>&1 &
 #
@@ -16,7 +16,9 @@
 # and logs/) is the record of finished jobs. A probe or ablation job gets its model copied to its
 # host first. Each job still follows the GenAI rules: one model, one GPU, an 11-hour cap.
 #
-# Environment: GENAI_HOSTS ("genai4 genai1 genai3 genai2"), POLL (120 s), PHASES ("train probe"),
+# Environment: GENAI_USER (your GenAI-ECE account, default $USER), GENAI_HOSTS ("genai4 genai1
+# genai3 genai2"), GENAI_DOMAIN (ece.utexas.edu), GENAI_SSD (/ssd1/$GENAI_USER), GENAI_REPO
+# (/home/$GENAI_USER/cs395t), STUDY_NAME (study11), POLL (120 s), PHASES ("train probe"),
 # REVERSE (0; 1 runs the queue from its last job backwards), LOOP_ID (1).
 set -uo pipefail
 
@@ -26,16 +28,21 @@ PHASES=(${PHASES:-train probe})
 POLL=${POLL:-120}
 REVERSE=${REVERSE:-0}
 LOOP_ID=${LOOP_ID:-1}
-STUDY=/ssd1/rk32245/datasets/home-wifi/study11
-REPO=/home/rk32245/cs395t
-VENV_PY=/ssd1/rk32245/venv/bin/python
-MIRROR=${GENAI_MIRROR:-$ROOT/local/genai-stage/home-wifi/study11}
+GENAI_USER=${GENAI_USER:-$USER}
+GENAI_DOMAIN=${GENAI_DOMAIN:-ece.utexas.edu}
+GENAI_SSD=${GENAI_SSD:-/ssd1/$GENAI_USER}
+STUDY_NAME=${STUDY_NAME:-study11}
+STUDY=$GENAI_SSD/datasets/home-wifi/$STUDY_NAME
+REPO=${GENAI_REPO:-/home/$GENAI_USER/cs395t}
+VENV_PY=${GENAI_VENV:-$GENAI_SSD/venv}/bin/python
+MIRROR=${GENAI_MIRROR:-$ROOT/local/genai-stage/home-wifi/$STUDY_NAME}
 JOBS=(/usr/bin/python3 "$ROOT/experiments/home-unum/jobs.py")
 SSH="ssh -o BatchMode=yes -o ConnectTimeout=15 -o ServerAliveInterval=30 -o LogLevel=ERROR"
 CLAIMS=$ROOT/local/genai-claims
 
 log() { echo "$(date '+%F %T') [loop $LOOP_ID] $*"; }
-on() { local host=$1; shift; $SSH "rk32245@$host.ece.utexas.edu" "$@" 2>/dev/null; }
+addr() { echo "$GENAI_USER@$1.$GENAI_DOMAIN"; }
+on() { local host=$1; shift; $SSH "$(addr "$host")" "$@" 2>/dev/null; }
 
 LOCK=$ROOT/local/genai-loop-$LOOP_ID.lock
 if ! mkdir "$LOCK" 2>/dev/null; then
@@ -101,9 +108,9 @@ finish() {
     rc=$(on "$host" "cat $STUDY/logs/$safe.rc 2>/dev/null")
   done
   mkdir -p "$MIRROR/$out" "$MIRROR/logs"
-  rsync -a -e "$SSH" "rk32245@$host.ece.utexas.edu:$STUDY/$out/" "$MIRROR/$out/" 2>/dev/null
-  rsync -a -e "$SSH" "rk32245@$host.ece.utexas.edu:$STUDY/logs/$safe.log" \
-    "rk32245@$host.ece.utexas.edu:$STUDY/logs/genai-$safe.out" "$MIRROR/logs/" 2>/dev/null
+  rsync -a -e "$SSH" "$(addr "$host"):$STUDY/$out/" "$MIRROR/$out/" 2>/dev/null
+  rsync -a -e "$SSH" "$(addr "$host"):$STUDY/logs/$safe.log" \
+    "$(addr "$host"):$STUDY/logs/genai-$safe.out" "$MIRROR/logs/" 2>/dev/null
   case $rc in
     0) if [[ -f $MIRROR/$out/comparison.json || -f $MIRROR/$out/probes.json || -f $MIRROR/$out/ablations.json ]]; then
          log "finished $job on $host GPU $gpu"
@@ -162,12 +169,12 @@ while true; do
   if [[ $OUT == probes/* || $OUT == ablations/* ]]; then   # these read the trained model on that host
     MODEL=models/${JOB#*:}
     on "$HOST" "mkdir -p $STUDY/$MODEL"
-    rsync -a -e "$SSH" "$MIRROR/$MODEL/" "rk32245@$HOST.ece.utexas.edu:$STUDY/$MODEL/" 2>/dev/null ||
+    rsync -a -e "$SSH" "$MIRROR/$MODEL/" "$(addr "$HOST"):$STUDY/$MODEL/" 2>/dev/null ||
       { log "could not copy $MODEL to $HOST"; rm -f "$MINE"; MINE=; sleep "$POLL"; continue; }
   fi
   log "starting $JOB on $HOST GPU $GPU"
   if ! on "$HOST" "mkdir -p $STUDY/logs && rm -f $STUDY/logs/$SAFE.rc && tmux new-session -d -s home-wifi-$SAFE \
-      'bash $REPO/scripts/genai/train.sh --gpu $GPU --job $JOB >> $STUDY/logs/genai-$SAFE.out 2>&1; echo \$? > $STUDY/logs/$SAFE.rc'"; then
+      'GENAI_STUDY=$STUDY GENAI_VENV=${VENV_PY%/bin/python} bash $REPO/scripts/genai/train.sh --gpu $GPU --job $JOB >> $STUDY/logs/genai-$SAFE.out 2>&1; echo \$? > $STUDY/logs/$SAFE.rc'"; then
     log "could not start $JOB on $HOST"; rm -f "$MINE"; MINE=; sleep "$POLL"; continue
   fi
   finish "$JOB" "$HOST" "$GPU"; RC=$?

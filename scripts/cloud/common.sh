@@ -1,13 +1,12 @@
 #!/usr/bin/env bash
-# Shared helpers for GCP matched-study / representation-study jobs.
+# Shared helpers for the GCP launcher of the home Wi-Fi study (scripts/cloud/home_wifi_study.sh).
 # Each task script: start VMs -> sync code -> run -> stop VMs (via EXIT trap).
 
 set -euo pipefail
 
-CLOUD_PROJECT="${CLOUD_PROJECT:-cmps-infraai}"
+CLOUD_PROJECT="${CLOUD_PROJECT:-}"   # required for any command that contacts GCP
 CLOUD_ZONE="${CLOUD_ZONE:-us-central1-a}"
 CLOUD_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
-REMOTE_ROOT="${REMOTE_ROOT:-/srv/dataset/wireless-simulation}"
 COLLECTOR="${COLLECTOR:-dataset-collector}"
 WORKER_COUNT="${WORKER_COUNT:-20}"
 
@@ -27,6 +26,7 @@ cloud_manage_vms() {
 }
 
 cloud_gcloud() {
+  [[ -n $CLOUD_PROJECT ]] || { echo 'set CLOUD_PROJECT to your GCP project id' >&2; exit 1; }
   gcloud compute "$@" --project "$CLOUD_PROJECT" --zone "$CLOUD_ZONE" --quiet
 }
 
@@ -138,33 +138,3 @@ cloud_wait_ssh_many() {
   done
 }
 
-# Rsync local paths to collector under REMOTE_ROOT. Args are repo-relative paths.
-cloud_sync_to_collector() {
-  local path dest remote_dir
-  cloud_ssh "$COLLECTOR" "mkdir -p '$REMOTE_ROOT'"
-  for path in "$@"; do
-    if [[ ! -e "$CLOUD_ROOT/$path" ]]; then
-      echo "missing local path for sync: $path" >&2
-      return 1
-    fi
-    dest="$REMOTE_ROOT/$path"
-    if [[ -d "$CLOUD_ROOT/$path" ]]; then
-      remote_dir="$dest"
-      cloud_ssh "$COLLECTOR" "mkdir -p '$remote_dir'"
-      cloud_scp --recurse "$CLOUD_ROOT/$path/." "$COLLECTOR:$dest/"
-    else
-      remote_dir="$(dirname "$dest")"
-      cloud_ssh "$COLLECTOR" "mkdir -p '$remote_dir'"
-      cloud_scp "$CLOUD_ROOT/$path" "$COLLECTOR:$dest"
-    fi
-    echo "synced $path -> $COLLECTOR:$dest"
-  done
-}
-
-cloud_collector_python() {
-  echo "$REMOTE_ROOT/.venv/bin/python"
-}
-
-cloud_collector_run() {
-  cloud_ssh "$COLLECTOR" "cd '$REMOTE_ROOT' && export PYTHONPATH='$REMOTE_ROOT/scripts/dataset' && $*"
-}

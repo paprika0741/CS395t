@@ -5,7 +5,7 @@
       --output results/home-wifi/study/models/wifi-unum-full-s1 \
       --architecture wifi-unum --tier full --targets primary --seed 1
 
-The training loop follows scripts/models/train_unum_buckets.py of the satellite study:
+The training loop follows the bucket-UNUM trainer of our earlier satellite study:
 per-feature cross entropy plus a small ordinal penalty, AdamW, cosine schedule with
 warm-up, early stopping on validation mean absolute bucket-index error, then a full
 evaluation of the selected checkpoint. Differences: the input is the Wi-Fi token

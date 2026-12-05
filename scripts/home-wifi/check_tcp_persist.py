@@ -18,7 +18,7 @@ out = a.out_dir.resolve()
 out.mkdir(parents=True, exist_ok=False)
 cfg = ROOT/'scratch/home-wifi/config/tcp-persist-regression.json'
 command = [str(BIN), '--config='+str(cfg), '--outDir='+str(out/'raw'), '--RngRun=30002']
-paths = [BIN, cfg, ROOT/'patches/ns3-v3.48-local-ntn.patch',
+paths = [BIN, cfg, ROOT/'patches/ns-3.48.patch',
          ROOT/'ns-3-dev/build/lib/libns3.48-internet-optimized.so']
 provenance = dict(command=command, hashes={str(x.relative_to(ROOT)): hashlib.sha256(x.read_bytes()).hexdigest() for x in paths})
 (out/'provenance.json').write_text(json.dumps(provenance, indent=2)+'\n')

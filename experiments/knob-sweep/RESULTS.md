@@ -62,7 +62,7 @@ delay, counter-to-rate conversion and unavailable ratios.
 ## TCP fix follow-up
 
 The persist-timer null dereference is now patched in
-`patches/ns3-v3.48-local-ntn.patch`; see
+`patches/ns-3.48.patch`; see
 [diagnosis and validation](../../docs/home-wifi/tcp-persist-fix.md). The exact
 failed seed passes against the patched binary, with results stored separately
 in `results/home-wifi/tcp-persist-fixed/`. The original report above remains
@@ -158,7 +158,7 @@ all completed in 45 minutes on one node. Every invariant holds and no expectatio
 UNEXPECTED.
 
 Two ns-3 bugs surfaced first, both from OFDMA meeting clients that leave and rejoin; the
-repository patch (`patches/ns3-v3.48-local-ntn.patch`) fixes them:
+repository patch (`patches/ns-3.48.patch`) fixes them:
 
 * `RrMultiUserScheduler` kept a stale station entry when a client re-associated with a new AID
   before the AP noticed it leave (its deassociation handler skipped the removal because the

@@ -24,7 +24,6 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 SCENARIO = ROOT/'scratch/home-wifi'
-SHARED_JSON = ROOT/'scratch/sat-bs-handset/common/json.cc'
 BIN = ROOT/'ns-3-dev/build/scratch/home-wifi/ns3.48-home-wifi-optimized'
 DESIGN = Path(__file__).with_name('design.json')
 MARKER = '.home-wifi-campaign'
@@ -122,12 +121,11 @@ def describe(design, settings, profiles, runs):
 def source_hashes(manifest):
     files = sorted(p for p in SCENARIO.rglob('*') if p.suffix in ('.cc', '.h', '.txt'))
     hashes = {str(p.relative_to(ROOT)): hashlib.sha256(p.read_bytes()).hexdigest() for p in files}
-    hashes[str(SHARED_JSON.relative_to(ROOT))] = hashlib.sha256(SHARED_JSON.read_bytes()).hexdigest()
     hashes['binary'] = hashlib.sha256(BIN.read_bytes()).hexdigest()
     # The scenario links ns-3 dynamically: a TCP fix can change behavior without
     # changing the home-wifi executable. Protect runs against library changes too.
     dependencies = sorted((ROOT/'ns-3-dev/build/lib').glob('libns3*.so'))
-    dependencies += sorted((ROOT/'patches').glob('ns3*.patch'))
+    dependencies += sorted((ROOT/'patches').glob('*.patch'))
     hashes['dependencies'] = {str(p.relative_to(ROOT)): hashlib.sha256(p.read_bytes()).hexdigest()
                               for p in dependencies}
     hashes['configs'] = {r['id']: hashlib.sha256(Path(r['config']).read_bytes()).hexdigest()

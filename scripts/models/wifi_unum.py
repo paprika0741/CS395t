@@ -5,8 +5,8 @@ for every future step, logits over the buckets of every target feature: per clie
 slot for client targets, once for AP-wide targets. All share one interface so the
 trainer scores them identically.
 
-  flat-unum    The satellite UNUM adaptation (scripts/models/train_unum_buckets.py,
-               UnumBuckets): per-feature bucket embeddings summed into one token, causal
+  flat-unum    UNUM as adapted in our earlier satellite study (its UnumBuckets
+               model): per-feature bucket embeddings summed into one token, causal
                Transformer encoder, learned future queries in a Transformer decoder, one
                head per (slot, feature). Applied to one client's features this is the
                original single-flow UNUM; applied to the flattened AP state it is the
@@ -47,7 +47,7 @@ class Trial:
     ordinal_weight: float
 
 
-# The first four match train_unum_buckets.TRIALS of the satellite study.
+# The first four match the model sizes of our earlier satellite UNUM study.
 TRIALS = {t.name: t for t in (
     Trial('compact', 64, 4, 2, 2, 128, .1, 2e-4, .1),
     Trial('balanced', 96, 4, 3, 2, 192, .1, 1e-4, .2),

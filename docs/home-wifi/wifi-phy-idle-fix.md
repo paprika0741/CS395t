@@ -39,7 +39,7 @@ In the optimized build the broken state is usually silent: the 80 MHz run broke 
 at 3.3 s but crashed only at 63 s. Runs that finish may therefore also contain mishandled
 receptions, so results from the unpatched binary are not mixed with patched ones.
 
-## Fix (in `patches/ns3-v3.48-local-ntn.patch`)
+## Fix (in `patches/ns-3.48.patch`)
 
 * `StartReceivePreamble`: IDLE falls through to the CCA_BUSY handling, so a PPDU that arrives
   while a reception is in progress is dropped as `BUSY_DECODING_PREAMBLE` (or captured, when a

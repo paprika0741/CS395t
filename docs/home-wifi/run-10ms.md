@@ -64,9 +64,8 @@ zstd -dc tokens-10ms-sub.tar.zst | tar -xf - -C $ROOT
 zstd -dc tokens-100ms.tar.zst | tar -xf - -C $ROOT
 ```
 
-Existing unpacked copies:
-- TACC Lonestar6: `/scratch/12054/rishikavk/home-wifi/study11/`
-- GenAI-ECE: `/ssd1/rk32245/datasets/home-wifi/study11/` (both sets on genai1, genai3 and genai4)
+The team's unpacked copies are under `$SCRATCH/home-wifi/study11/` on TACC Lonestar6 and
+`/ssd1/<account>/datasets/home-wifi/study11/` on GenAI-ECE (genai1, genai3 and genai4).
 
 ## 2. Smoke test (about 1 minute, tiny budget, separate root)
 

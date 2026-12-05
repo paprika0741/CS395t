@@ -2,9 +2,9 @@
 
 This extends the home-AP scenario (`scratch/home-wifi/`, `scripts/home-wifi/`) from
 simulation and knob sweeps to the satellite study's tokenize → train → compare
-workflow, and adds the experiments of the proposal (`CS395T_Project_Proposal (2).pdf`).
-Nothing in this document has been run at scale yet. All code paths were checked locally
-on a synthetic campaign; the numbers in that check are meaningless and are not reported.
+workflow, and adds the experiments of the [proposal](../proposal.pdf). All code paths were
+also checked locally on a synthetic campaign; the numbers in that check are meaningless and
+are not reported.
 
 ## 1. What existed and what the results show
 
@@ -16,7 +16,7 @@ on a synthetic campaign; the numbers in that check are meaningless and are not r
 | Knob sweep | 20 knobs, one at a time around the reference config; 30 s × 2 seeds validation (87/88 runs), then the patched 120 s × 4 seeds sweep in the preliminary deck (111/176 analysed) |
 | Tokenization, training | None |
 
-Reading the sweep results (`experiments/knob-sweep/RESULTS.md`, `home-ap-preliminary.pdf`):
+Reading the sweep results ([`experiments/knob-sweep/RESULTS.md`](../../experiments/knob-sweep/RESULTS.md)):
 
 * **Radio knobs act cleanly; demand knobs are buried in workload noise.** Wall loss
   3 → 8 dB moves UL SNR 38.2 → 30.9 dB with small spread. Load scale 0.5 → 2 moves busy
@@ -41,7 +41,7 @@ Reading the sweep results (`experiments/knob-sweep/RESULTS.md`, `home-ap-prelimi
 
 ## 2. Changes to the simulation and dataset
 
-**Scenario (C++; needs `bash scripts/home-wifi/setup.sh` to rebuild, and it has not been compiled here):**
+**Scenario (C++; rebuild with `bash scripts/home-wifi/setup.sh`):**
 
 | Change | Files |
 |---|---|
@@ -108,7 +108,7 @@ weighted by their sample counts (MAC delay by acknowledged MPDUs), and snapshots
 | Name | What it is |
 |---|---|
 | `flat-unum` | The satellite UNUM adaptation, re-implemented with separate input and target lists: summed per-feature bucket embeddings, causal Transformer encoder, learned future queries, per-feature heads, delta targets, CE + ordinal loss, AdamW + cosine. On one client's endpoint features it is the **original UNUM**. On the flattened AP state it is the naive joint model, with separate parameters per slot. |
-| `mlp`, `lstm` | The UNUM paper's comparison backbones (`unum_baselines.py` in the satellite repo) on the same inputs |
+| `mlp`, `lstm` | The UNUM paper's comparison backbones, as in the satellite study, on the same inputs |
 | `wifi-unum` | **Ours.** Client entities with feature embeddings shared across slots, plus one AP entity. Blocks alternate attention across entities at each step with causal attention across time. Each entity is decoded with future queries, then one more entity-attention layer runs over the decoded future. The AP entity's state at the last context token is the single whole-AP embedding z(t), and per-client states z(t, k) sit beside it. It has no slot-position parameters, so it is permutation-equivariant (tested) and runs on unseen client counts. |
 | persistence, context mean | Bucket baselines scored inside every job, on identical samples |
 | last value, EWMA, mean, AR(10) | The unit-level classical baselines (`scripts/home-wifi/baselines.py`) |
@@ -413,4 +413,4 @@ The sweep's paired effects should tighten now that RNG streams are pinned.
 
 **Disk:** raw traces are about 16 MB per run (about 21 GB on the collector); 100 ms tokens about 13 GB per worker.
 
-**Credentials:** the launcher assumes the satellite fleet's private collector-to-worker SSH (`dataset@compute-node-NN`; override with `WORKER_SSH`) and IAP access from this machine, as the satellite `scripts/cloud/` jobs do.
+**Credentials:** set `CLOUD_PROJECT` to the GCP project. The launcher assumes IAP access from this machine and private collector-to-worker SSH (`dataset@compute-node-NN`; override with `WORKER_SSH`).

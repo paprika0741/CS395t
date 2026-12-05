@@ -3,8 +3,8 @@
  * Enough for config/config.json.
  */
 
-#ifndef SAT_BS_HANDSET_COMMON_JSON_H
-#define SAT_BS_HANDSET_COMMON_JSON_H
+#ifndef HOME_WIFI_COMMON_JSON_H
+#define HOME_WIFI_COMMON_JSON_H
 
 #include <cstdint>
 #include <map>
@@ -32,4 +32,4 @@ bool JsonBool(const std::string& text, const std::string& key);
 
 } // namespace ns3
 
-#endif /* SAT_BS_HANDSET_COMMON_JSON_H */
+#endif /* HOME_WIFI_COMMON_JSON_H */

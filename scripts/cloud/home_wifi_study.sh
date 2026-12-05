@@ -56,7 +56,7 @@ plan() {
 bundle_source() {
   local out=$1
   # The working tree as it is (uncommitted changes included); never ns-3, results or local data.
-  tar -C "$CLOUD_ROOT" -czf "$out" scratch/home-wifi scratch/sat-bs-handset/common \
+  tar -C "$CLOUD_ROOT" -czf "$out" scratch/home-wifi \
     scripts experiments patches requirements.txt
 }
 

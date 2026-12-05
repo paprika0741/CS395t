@@ -1,34 +1,12 @@
-# Upstream source checkout or symlink; maintained changes live in patches/.
+# Upstream ns-3 checkout or symlink; maintained changes live in patches/.
 ns-3-dev
 ns-3-dev/
-/ns-3-dev-master-backup-*/
 
-# Generated datasets, traces, figures, and local investigations.
+# Generated traces, datasets, models, figures and local scratch.
 /results/
-/data/
-/datasets/
 /local/
-
-# Optional downstream model training is outside the dataset collection workflow.
-/embedding/
-/requirements-train.txt
-
-# Keep experiment/application explanations; reports and slides belong under local/.
-/docs/*
-!/docs/experiment.md
-!/docs/application-rates.md
-!/docs/rlc-am-retransmission.md
-!/docs/home-wifi/
-
-# Dataset archives generated outside results/.
 *.npz
-*.pkl
-*-seq20.json
-*-boundaries-quantile*.json
-*-bucketized.csv
-*-features.csv
-*-tokens.csv
-*-unum6.csv
+*.pt
 
 # Editor and Python caches.
 .DS_Store
@@ -37,21 +15,8 @@ ns-3-dev/
 __pycache__/
 *.pyc
 .python-version
-
-# Local Python tests and test output.
-test_*.py
-!scripts/dataset/test_stream.py
-!experiments/knob-sweep/test_sweep.py
-!experiments/home-unum/test_home_unum.py
-*_test.py
 .pytest_cache/
-.coverage
-.coverage.*
-htmlcov/
 
 # Local environments and credentials.
 .venv/
 venv/
-/.aws/
-
-local/

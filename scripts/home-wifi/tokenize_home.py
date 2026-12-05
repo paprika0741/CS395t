@@ -12,7 +12,7 @@ Input is the output of build_dataset.py (index.json + runs/<id>.npz). One token 
     client's device type, and
   * the AP-wide columns (group ap).
 
-This mirrors the satellite pipeline (scripts/dataset/bucketize_metrics.py): every
+This mirrors the bucketizer of our earlier satellite study: every
 observed column gets UNUM quantile buckets (np.searchsorted, side='right'), with edges
 fitted on a sample of every run. Nonnegative counters that are often exactly zero
 (idle clients) reserve bucket 0 for zero and spread the remaining buckets over the

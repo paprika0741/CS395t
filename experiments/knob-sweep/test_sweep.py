@@ -92,21 +92,27 @@ class ProvenanceTests(unittest.TestCase):
             scenario = root/'scratch/home-wifi'
             scenario.mkdir(parents=True)
             (scenario/'main.cc').write_text('scenario')
-            shared = root/'json.cc'
-            shared.write_text('json reader')
+            (scenario/'common').mkdir()
+            (scenario/'common/json.cc').write_text('json reader')
+            (root/'patches').mkdir()
+            ns3_patch = root/'patches/ns-3.48.patch'
+            ns3_patch.write_text('original patch')
             binary = root/'home-wifi'
             binary.write_bytes(b'unchanged executable')
             libraries = root/'ns-3-dev/build/lib'
             libraries.mkdir(parents=True)
             library = libraries/'libns3-internet.so'
             library.write_bytes(b'original TCP implementation')
-            with patch.multiple(run_campaign, ROOT=root, SCENARIO=scenario,
-                                SHARED_JSON=shared, BIN=binary):
+            with patch.multiple(run_campaign, ROOT=root, SCENARIO=scenario, BIN=binary):
                 before = run_campaign.source_hashes({'runs': []})
                 library.write_bytes(b'patched persist timer')
                 after = run_campaign.source_hashes({'runs': []})
+                ns3_patch.write_text('changed patch')
+                repatched = run_campaign.source_hashes({'runs': []})
             self.assertEqual(before['binary'], after['binary'])
             self.assertNotEqual(before, after)
+            self.assertNotEqual(after, repatched)
+            self.assertIn('scratch/home-wifi/common/json.cc', before)
 
 
 if __name__ == '__main__':

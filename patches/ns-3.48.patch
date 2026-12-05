@@ -506,46 +506,6 @@ index 90924d4..d944a33 100644
          AddTestCase(new TimestampValueTestCase(0.0, 0.01, "Value Check"),
                      TestCase::Duration::QUICK);
          AddTestCase(new TimestampValueTestCase(3.0, 0.5, "Value Check"), TestCase::Duration::QUICK);
-diff --git a/src/propagation/model/three-gpp-propagation-loss-model.cc b/src/propagation/model/three-gpp-propagation-loss-model.cc
-index 7876329..ab179de 100644
---- a/src/propagation/model/three-gpp-propagation-loss-model.cc
-+++ b/src/propagation/model/three-gpp-propagation-loss-model.cc
-@@ -299,6 +299,12 @@ ThreeGppPropagationLossModel::GetTypeId()
-                 BooleanValue(true),
-                 MakeBooleanAccessor(&ThreeGppPropagationLossModel::m_buildingPenLossesEnabled),
-                 MakeBooleanChecker())
-+            .AddAttribute("VehicularPenetrationLossesEnabled",
-+                          "Enable/disable vehicle penetration inferred from terminal speed.",
-+                          BooleanValue(true),
-+                          MakeBooleanAccessor(
-+                              &ThreeGppPropagationLossModel::m_vehicularPenetrationLossesEnabled),
-+                          MakeBooleanChecker())
-             .AddAttribute("MeanVehicularLoss",
-                           "9dB for standard cars, 20dB for cars with "
-                           "metal coated glass panels.",
-@@ -827,6 +833,10 @@ ThreeGppPropagationLossModel::GetO2iVehicularLoss(Ptr<MobilityModel> a,
-                                                   ChannelCondition::O2iConditionValue cond) const
- {
-     NS_LOG_FUNCTION(this);
-+    if (!m_vehicularPenetrationLossesEnabled)
-+    {
-+        return 0.0;
-+    }
-     double o2iVehicularLoss = 0.0;
- 
-     // O2I penetration loss for vehicles only applies between 600 MHz and 60 GHz.
-diff --git a/src/propagation/model/three-gpp-propagation-loss-model.h b/src/propagation/model/three-gpp-propagation-loss-model.h
-index b7d1f0e..ebaaec5 100644
---- a/src/propagation/model/three-gpp-propagation-loss-model.h
-+++ b/src/propagation/model/three-gpp-propagation-loss-model.h
-@@ -314,6 +314,7 @@ class ThreeGppPropagationLossModel : public PropagationLossModel
-     bool m_shadowingEnabled;                            //!< enable/disable shadowing
-     bool m_enforceRanges;            //!< strictly enforce TR 38.901 parameter ranges
-     bool m_buildingPenLossesEnabled; //!< enable/disable building penetration losses
-+    bool m_vehicularPenetrationLossesEnabled; //!< enable/disable speed-inferred vehicle loss
-     double m_meanVehicleO2iLoss; //!< normal cars (9dB), cars with metal coated glass panels (20dB)
-     Ptr<NormalRandomVariable> m_normRandomVariable; //!< normal random variable
- 
 diff --git a/src/wifi/model/he/rr-multi-user-scheduler.cc b/src/wifi/model/he/rr-multi-user-scheduler.cc
 index a36536c..802e83e 100644
 --- a/src/wifi/model/he/rr-multi-user-scheduler.cc

@@ -1,13 +1,10 @@
-# Dataset planning, processing, validation, and scientific figures.
+# Dataset processing, baselines, figures and reports.
 numpy>=1.24
 matplotlib>=3.5
 
-# Training. scripts/setup.sh installs a CPU PyTorch wheel first when no GPU
-# is present, then this file. A plain pip install of this file may select the
-# default PyTorch wheel instead.
+# Forecasting models. Install a CUDA build of PyTorch on GPU machines
+# (see scripts/genai/setup.sh); the default wheel is fine for CPU and tests.
 torch>=2.2,<3
-transformers>=4.41,<6
-chronos-forecasting>=2.2,<3
-accelerate>=1.1,<2
-einops>=0.7,<1
-pandas>=2,<4
+
+# Optional: only docs/home-wifi/make_slides.py needs it.
+# python-pptx

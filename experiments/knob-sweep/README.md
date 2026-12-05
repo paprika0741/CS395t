@@ -3,7 +3,7 @@
 See [results](RESULTS.md): the first 88-run validation and its ns-3 TCP crash, and the
 full 126-run sweep with its sanity check and the tracking fixes it led to.
 
-This experiment now runs `home-wifi`, independent of satellite queue calibration.
+This experiment runs the `home-wifi` scenario.
 It varies one factor at a time around `scratch/home-wifi/config/config.json`,
 uses all train and held-out levels in `scripts/home-wifi/design.json`, and adds
 channel width, AP power, movement, churn enablement and WAN delay controls.
@@ -36,8 +36,7 @@ interferer is on with the bins while none is, and checks invariants on every run
 
 Default: 120 simulated seconds, 5 s warmup, 100 ms bins, three independent seeds.
 Repeat without overrides to resume. Source/binary/config hashes protect raw runs;
-choose a fresh directory after changing the simulator. Existing satellite output
-is preserved and cannot be resumed by this runner.
+choose a fresh directory after changing the simulator.
 
 `report.json` and `report.md` contain seed means, sample standard deviations,
 observed seed counts and paired differences from reference. Raw per-client and AP
@@ -51,7 +50,7 @@ rates include MAC traffic overhead and are not application goodput. UL retry
 fraction is conditional on successful decoding; the AP cannot count undecoded
 per-client attempts. RX failures are AP-wide. End-to-end throughput, one-way
 delay and detected losses require endpoint instrumentation and are explicitly
-marked `endpoint`. TCP SRTT, UE transport-block and satellite link losses are not
+marked `endpoint`. TCP SRTT is not
 scored. Labels (activity, presence, demand, hidden channel loss) are not inputs.
 
 Ratios use summed counters, not averages of bin percentages. Unobserved values

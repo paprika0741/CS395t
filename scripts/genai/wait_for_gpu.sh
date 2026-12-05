@@ -42,7 +42,7 @@ TRAIN_SCRIPT=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/train.sh
 # Check the study, Python and job arguments before waiting.
 bash "$TRAIN_SCRIPT" --gpu 0 --dry-run "${TRAIN_ARGS[@]}"
 
-LOCK_DIR=${GENAI_LOCK_DIR:-/ssd1/rk32245/locks}
+LOCK_DIR=${GENAI_LOCK_DIR:-/ssd1/$USER/locks}
 mkdir -p "$LOCK_DIR"
 exec 9>"$LOCK_DIR/home-wifi-watcher.lock"
 flock -n 9 || { echo 'another home Wi-Fi watcher from this account holds the lock' >&2; exit 1; }

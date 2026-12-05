@@ -5,7 +5,7 @@
  *   client-bins.csv  one row per bin and client
  *   ap-bins.csv      one row per bin
  *
- * Column definitions are in README-home-wifi.md.
+ * Column definitions are in README.md.
  */
 
 #ifndef HOME_WIFI_AP_OBSERVER_H
